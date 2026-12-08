@@ -68,6 +68,19 @@ app.post('/api/upload', requireAuth, upload.single('file'), (req, res) => {
 
     if (!rows.length) return res.status(400).json({ error: 'A planilha está vazia.' });
 
+    const filtro = req.body.filtro || 'todos';
+    if (filtro === 'somente_leitura') {
+      rows = rows.filter(row => {
+        const valorBruto = row['Dias Sem Acesso'] ?? row['dias_sem_acesso'] ?? '';
+        const dias = parseFloat(String(valorBruto).trim().replace(',', '.'));
+        return !isNaN(dias) && dias >= 7 && dias < 14;
+      });
+    }
+
+    if (!rows.length) {
+      return res.status(400).json({ error: 'Nenhum cliente da planilha atende ao filtro selecionado (7 a 13 dias sem acesso).' });
+    }
+
     const result = queue.enqueueSheet(req.file.originalname, rows, {
       agenteId: req.body.agenteId || AGENTES[0].id,
       tag: req.body.tag || '',

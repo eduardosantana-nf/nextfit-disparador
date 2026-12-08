@@ -196,6 +196,7 @@ $('uploadForm').addEventListener('submit', async e => {
   fd.append('agenteId', $('agenteSelect').value);
   fd.append('tag', $('tagInput').value);
   fd.append('modoDialogo', $('dialogoSelect').value);
+  fd.append('filtro', $('filtroSelect').value);
 
   const res = await fetch('/api/upload', { method: 'POST', body: fd });
   const data = await res.json();
