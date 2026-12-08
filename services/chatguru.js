@@ -15,7 +15,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 function tratarNumeroGuru(numeroBruto) {
   if (!numeroBruto) return '';
   let number = String(numeroBruto).replace(/\D/g, '').replace(/^0*/, '');
-  if (number.startsWith('55') && number.length > 10) {
+  
+  // Só remove o 55 inicial se o número tiver 12 ou 13 dígitos (DDI + DDD + número)
+  if (number.startsWith('55') && number.length >= 12) {
     number = number.slice(2);
   }
   if (number.length < 10) return '';
@@ -52,6 +54,9 @@ function selecionarDialogo(modo) {
 }
 
 async function postChatGuru(action, extras = {}) {
+
+  console.log('[CHATGURU]', action, { phone_id: CHATGURU.phone_id, dialog_id: extras.dialog_id, chat_number: extras.chat_number });
+
   const params = new URLSearchParams({
     action,
     key: CHATGURU.key,
