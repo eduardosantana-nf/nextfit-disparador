@@ -44,6 +44,32 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+function normalizarDataISO(valor) {
+  if (valor === null || valor === undefined || valor === '') return '';
+
+  // Data serial do Excel (ex: 46364)
+  if (typeof valor === 'number' && valor > 20000) {
+    const dt = new Date(Math.round((valor - 25569) * 86400 * 1000));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  const str = String(valor).trim();
+
+  // Formato brasileiro: DD/MM/YYYY (com ou sem hora)
+  const br = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (br) {
+    return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
+  }
+
+  // Formato ISO: YYYY-MM-DD (com ou sem hora)
+  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+
+  return '';
+}
+
 app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
@@ -67,14 +93,25 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
     const filtro = req.body.filtro || 'todos';
     if (filtro === 'somente_leitura') {
       rows = rows.filter(row => {
-        const valorBruto = row['Dias Sem Acesso'] ?? row['dias_sem_acesso'] ?? '';
-        const dias = parseFloat(String(valorBruto).trim().replace(',', '.'));
-        return !isNaN(dias) && dias >= 7 && dias < 14;
+        const statusBruto = row['Status'] ?? row['status'] ?? row['STATUS'] ?? '';
+        return String(statusBruto).trim().toLowerCase() === 'somente leitura';
+      });
+    }
+
+    const dataCancelamento = String(req.body.dataCancelamento || '').trim(); // YYYY-MM-DD
+    if (dataCancelamento) {
+      rows = rows.filter(row => {
+        const prevBruta =
+          row['Previsão de Cancelamento'] ??
+          row['Previsao de Cancelamento'] ??
+          row['previsao_de_cancelamento'] ??
+          '';
+        return normalizarDataISO(prevBruta) === dataCancelamento;
       });
     }
 
     if (!rows.length) {
-      return res.status(400).json({ error: 'Nenhum cliente da planilha atende ao filtro selecionado (7 a 13 dias sem acesso).' });
+      return res.status(400).json({ error: 'Nenhum cliente da planilha atende aos filtros selecionados.' });
     }
 
     const result = await queue.enqueueSheet(req.file.originalname, rows, {

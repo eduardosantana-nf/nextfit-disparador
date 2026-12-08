@@ -292,6 +292,7 @@ $('uploadForm').addEventListener('submit', async e => {
   fd.append('tag', $('tagInput').value);
   fd.append('modoDialogo', $('dialogoSelect').value);
   fd.append('filtro', $('filtroSelect').value);
+  fd.append('dataCancelamento', $('dataCancelamentoInput').value || ''); // <-- ADICIONE ESTA LINHA
   fd.append('lote', $('loteInput').value || 0);
 
   const res = await fetch('/api/upload', { method: 'POST', body: fd });
