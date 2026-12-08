@@ -1,5 +1,5 @@
 let currentTab = 'na_fila';
-let snapshot = { status: 'idle', items: [], counts: {}, sheetQueue: [], activeSheet: null, countdown: 0 };
+let snapshot = { status: 'idle', items: [], counts: {}, sheets: [], activeSheet: null, countdown: 0 };
 
 const $ = id => document.getElementById(id);
 
@@ -24,22 +24,19 @@ function connectSSE() {
 }
 
 function updateAuthUI(auth) {
-  const btn = $('btnAuth');
-  const label = $('authLabel');
   if (auth && auth.connected) {
-    btn.classList.add('connected');
-    btn.classList.remove('disconnected');
-    label.textContent = auth.userEmail;
+    $('loginGate').classList.add('hidden');
+    $('appShell').classList.remove('hidden');
+    $('authLabel').textContent = auth.userEmail;
   } else {
-    btn.classList.remove('connected');
-    btn.classList.add('disconnected');
-    label.textContent = 'Conectar Next Fit';
+    $('loginGate').classList.remove('hidden');
+    $('appShell').classList.add('hidden');
   }
 }
 
 function render() {
   const c = snapshot.counts || {};
-  $('cnt-na_fila').textContent = (c.na_fila || 0) + (c.processando || 0);
+  $('cnt-na_fila').textContent = (c.na_fila || 0) + (c.processando || 0) + (c.preparando || 0);
   $('cnt-enviado').textContent = c.enviado || 0;
   $('cnt-duplicado').textContent = c.duplicado || 0;
   $('cnt-erro').textContent = c.erro || 0;
@@ -59,22 +56,56 @@ function render() {
     $('activeSheetName').textContent = snapshot.activeSheet.fileName;
     $('countdownText').textContent = snapshot.countdown > 0
       ? `Próximo disparo em ${snapshot.countdown}s...`
-      : 'Processando contato atual...';
+      : 'Disparando contato atual...';
   } else {
     $('activeSheetBox').classList.add('hidden');
   }
 
-  $('queuedCount').textContent = snapshot.sheetQueue.length;
-  $('queuedSheetsList').innerHTML = snapshot.sheetQueue
-    .map(s => `<li><span>${s.fileName}</span><span class="mono">${s.total}</span></li>`)
-    .join('');
+  const sheets = snapshot.sheets || [];
+  $('queuedCount').textContent = sheets.length;
+  $('queuedSheetsList').innerHTML = sheets.map(s => {
+    let statusText = '';
+    let actions = '';
+
+    if (s.status === 'preparando') {
+      statusText = `Gerando links (${s.preparedCount}/${s.total})...`;
+      actions = `<button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Cancelar</button>`;
+    } else if (s.status === 'aguardando_aprovacao') {
+      statusText = `Links prontos (${s.total}) — Aguardando aprovação`;
+      actions = `
+        <div class="sheet-card-actions">
+          <button class="btn-approve" onclick="approveSheet('${s.id}')">Aprovar e Disparar</button>
+          <button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Descartar</button>
+        </div>`;
+    } else if (s.status === 'aprovada') {
+      statusText = 'Aprovada — Na fila de disparo';
+    } else if (s.status === 'disparando') {
+      statusText = 'Disparando agora...';
+    } else if (s.status === 'concluida') {
+      statusText = 'Concluída';
+    } else {
+      statusText = 'Cancelada';
+    }
+
+    return `
+      <li class="sheet-card">
+        <div class="sheet-card-top">
+          <strong>${s.fileName}</strong>
+          <span class="mono">${s.total}</span>
+        </div>
+        <div class="sheet-card-status">${statusText}</div>
+        ${actions}
+      </li>`;
+  }).join('');
 
   renderTable();
 }
 
 function renderTable() {
   const items = snapshot.items.filter(i =>
-    currentTab === 'na_fila' ? (i.status === 'na_fila' || i.status === 'processando') : i.status === currentTab
+    currentTab === 'na_fila'
+      ? (i.status === 'na_fila' || i.status === 'processando' || i.status === 'preparando')
+      : i.status === currentTab
   );
 
   if (!items.length) {
@@ -83,11 +114,17 @@ function renderTable() {
   }
 
   $('tableBody').innerHTML = items.map(item => {
-    let detalhe = '<span class="sub">Aguardando na fila</span>';
+    let detalhe = '<span class="sub">Pronto para disparo</span>';
     let acoes = '';
 
-    if (item.status === 'processando') {
-      detalhe = '<span class="ok-text">Processando agora...</span>';
+    if (item.status === 'preparando') {
+      detalhe = '<span class="sub">Gerando link de pagamento...</span>';
+    } else if (item.status === 'na_fila') {
+      detalhe = item.linkPagamento
+        ? `<a class="ok-text" href="${item.linkPagamento}" target="_blank">Link gerado ✓</a>`
+        : '<span class="sub">Na fila</span>';
+    } else if (item.status === 'processando') {
+      detalhe = '<span class="ok-text">Disparando no ChatGuru...</span>';
     } else if (item.status === 'enviado') {
       detalhe = `<span class="ok-text">Enviado (${item.dialogLabel || 'OK'})</span>`;
       if (item.chatUrl) {
@@ -119,11 +156,22 @@ function renderTable() {
   }).join('');
 }
 
+window.approveSheet = async id => {
+  const res = await fetch(`/api/queue/approve/${id}`, { method: 'POST' });
+  const data = await res.json();
+  if (!res.ok) alert(data.error || 'Erro ao aprovar planilha.');
+};
+
+window.discardSheet = async id => {
+  if (confirm('Descartar esta planilha?')) {
+    await fetch(`/api/queue/discard/${id}`, { method: 'POST' });
+  }
+};
+
 window.retryItem = async id => {
   await fetch(`/api/queue/retry/${id}`, { method: 'POST' });
 };
 
-// Tabs
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
@@ -133,7 +181,6 @@ document.querySelectorAll('.tab').forEach(btn => {
   });
 });
 
-// Upload
 $('fileInput').addEventListener('change', e => {
   const f = e.target.files[0];
   if (f) $('fileNameLabel').textContent = f.name;
@@ -158,7 +205,6 @@ $('uploadForm').addEventListener('submit', async e => {
   $('fileNameLabel').textContent = 'Selecionar CSV ou XLSX';
 });
 
-// Controles
 $('btnPause').addEventListener('click', () => {
   fetch(snapshot.status === 'paused' ? '/api/queue/resume' : '/api/queue/pause', { method: 'POST' });
 });
@@ -168,10 +214,6 @@ $('btnCancel').addEventListener('click', () => {
   }
 });
 $('btnClear').addEventListener('click', () => fetch('/api/queue/clear', { method: 'POST' }));
-
-// Modal Login Next Fit
-$('btnAuth').addEventListener('click', () => $('authModal').classList.remove('hidden'));
-$('closeModal').addEventListener('click', () => $('authModal').classList.add('hidden'));
 
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -199,10 +241,13 @@ $('loginForm').addEventListener('submit', async e => {
   updateAuthUI(data.auth);
   $('loginPassword').value = '';
   $('loginCode').value = '';
-  $('authModal').classList.add('hidden');
 });
 
-// Busca Global (Lupinha)
+$('btnLogout').addEventListener('click', async () => {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  updateAuthUI({ connected: false });
+});
+
 let searchTimer;
 $('globalSearch').addEventListener('input', e => {
   clearTimeout(searchTimer);

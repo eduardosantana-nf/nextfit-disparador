@@ -9,124 +9,17 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">NF</div>
-      <div>
-        <h1>Central de Disparos</h1>
-        <span>Retenção & Cobrança</span>
+  <!-- Tela de Bloqueio (Login obrigatório) -->
+  <div id="loginGate" class="login-gate">
+    <div class="login-card">
+      <div class="brand" style="margin-bottom: 18px;">
+        <div class="brand-mark">NF</div>
+        <div>
+          <h1>Central de Disparos</h1>
+          <span>Acesso ADM Next Fit</span>
+        </div>
       </div>
-    </div>
-
-    <div class="search-box">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      <input type="text" id="globalSearch" placeholder="Buscar por telefone, nome ou ID..." autocomplete="off" />
-      <div id="searchResults" class="search-dropdown hidden"></div>
-    </div>
-
-    <div class="auth-area">
-      <button id="btnAuth" class="auth-pill disconnected">
-        <span class="dot"></span>
-        <span id="authLabel">Conectar Next Fit</span>
-      </button>
-    </div>
-  </header>
-
-  <main class="layout">
-    <aside class="sidebar">
-      <section class="panel">
-        <h2>Nova Planilha</h2>
-        <form id="uploadForm">
-          <label class="dropzone" id="dropzone">
-            <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" hidden />
-            <strong id="fileNameLabel">Selecionar CSV ou XLSX</strong>
-            <span>Arraste ou clique para colocar na fila</span>
-          </label>
-
-          <div class="field">
-            <label>Agente Responsável</label>
-            <select id="agenteSelect"></select>
-          </div>
-
-          <div class="field">
-            <label>Tag no ChatGuru (opcional)</label>
-            <input type="text" id="tagInput" placeholder="Ex: retencao-inadimplencia" />
-          </div>
-
-          <div class="field">
-            <label>Diálogo</label>
-            <select id="dialogoSelect">
-              <option value="auto">Automático (Manhã / Tarde)</option>
-              <option value="manha">Forçar Manhã</option>
-              <option value="tarde">Forçar Tarde</option>
-            </select>
-          </div>
-
-          <button type="submit" class="btn-primary" id="btnEnqueue">Adicionar à Fila</button>
-        </form>
-      </section>
-
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Controle da Fila</h2>
-          <span id="queueStateBadge" class="badge idle">Aguardando</span>
-        </div>
-
-        <div id="activeSheetBox" class="active-sheet hidden">
-          <div class="sheet-title" id="activeSheetName"></div>
-          <div class="sheet-meta" id="countdownText">Intervalo: 3s por disparo</div>
-        </div>
-
-        <div class="control-buttons">
-          <button id="btnPause" class="btn-secondary" disabled>Pausar</button>
-          <button id="btnCancel" class="btn-danger" disabled>Cancelar</button>
-        </div>
-
-        <div class="queued-sheets">
-          <h3>Planilhas na Espera (<span id="queuedCount">0</span>)</h3>
-          <ul id="queuedSheetsList"></ul>
-        </div>
-      </section>
-    </aside>
-
-    <section class="content">
-      <div class="tabs-bar">
-        <div class="tabs">
-          <button class="tab active" data-tab="na_fila">Na Fila <span class="count" id="cnt-na_fila">0</span></button>
-          <button class="tab" data-tab="enviado">Enviados <span class="count" id="cnt-enviado">0</span></button>
-          <button class="tab" data-tab="duplicado">Duplicados <span class="count" id="cnt-duplicado">0</span></button>
-          <button class="tab" data-tab="erro">Erros <span class="count" id="cnt-erro">0</span></button>
-        </div>
-        <button id="btnClear" class="btn-ghost">Limpar tela</button>
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Cliente</th>
-              <th>Telefone</th>
-              <th>Valor</th>
-              <th>Detalhes / Motivo</th>
-              <th class="col-actions">Ações</th>
-            </tr>
-          </thead>
-          <tbody id="tableBody">
-            <tr><td colspan="5" class="empty">Nenhuma planilha carregada ainda.</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <!-- Modal Login Next Fit -->
-  <div id="authModal" class="modal hidden">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h2>Conectar ADM Next Fit</h2>
-        <button class="close-modal" id="closeModal">&times;</button>
-      </div>
-      <p class="modal-desc">Use seu login, senha e código do Authenticator do Painel ADM para gerar os links de pagamento.</p>
+      <p class="modal-desc">Entre com seu e-mail, senha e código do Authenticator do Painel ADM para liberar o sistema e gerar os links de pagamento.</p>
       <form id="loginForm">
         <div class="field">
           <label>E-mail Next Fit</label>
@@ -141,9 +34,123 @@
           <input type="text" id="loginCode" required placeholder="000000" maxlength="6" class="mono" />
         </div>
         <div id="loginError" class="error-msg hidden"></div>
-        <button type="submit" class="btn-primary" id="btnSubmitLogin">Conectar</button>
+        <button type="submit" class="btn-primary" id="btnSubmitLogin">Entrar no Painel</button>
       </form>
     </div>
+  </div>
+
+  <!-- Painel Principal -->
+  <div id="appShell" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">NF</div>
+        <div>
+          <h1>Central de Disparos</h1>
+          <span>Retenção & Cobrança</span>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="globalSearch" placeholder="Buscar por telefone, nome ou ID..." autocomplete="off" />
+        <div id="searchResults" class="search-dropdown hidden"></div>
+      </div>
+
+      <div class="auth-area">
+        <div class="auth-pill connected">
+          <span class="dot"></span>
+          <span id="authLabel">Conectado</span>
+        </div>
+        <button id="btnLogout" class="btn-ghost">Sair</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <section class="panel">
+          <h2>Nova Planilha</h2>
+          <form id="uploadForm">
+            <label class="dropzone" id="dropzone">
+              <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" hidden />
+              <strong id="fileNameLabel">Selecionar CSV ou XLSX</strong>
+              <span>Gera os links primeiro para você aprovar</span>
+            </label>
+
+            <div class="field">
+              <label>Agente Responsável</label>
+              <select id="agenteSelect"></select>
+            </div>
+
+            <div class="field">
+              <label>Tag no ChatGuru (opcional)</label>
+              <input type="text" id="tagInput" placeholder="Ex: retencao-inadimplencia" />
+            </div>
+
+            <div class="field">
+              <label>Diálogo</label>
+              <select id="dialogoSelect">
+                <option value="auto">Automático (Manhã / Tarde)</option>
+                <option value="manha">Forçar Manhã</option>
+                <option value="tarde">Forçar Tarde</option>
+              </select>
+            </div>
+
+            <button type="submit" class="btn-primary" id="btnEnqueue">Carregar e Gerar Links</button>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Controle da Fila</h2>
+            <span id="queueStateBadge" class="badge idle">Aguardando</span>
+          </div>
+
+          <div id="activeSheetBox" class="active-sheet hidden">
+            <div class="sheet-title" id="activeSheetName"></div>
+            <div class="sheet-meta" id="countdownText">Intervalo: 3s por disparo</div>
+          </div>
+
+          <div class="control-buttons">
+            <button id="btnPause" class="btn-secondary" disabled>Pausar</button>
+            <button id="btnCancel" class="btn-danger" disabled>Cancelar</button>
+          </div>
+
+          <div class="queued-sheets">
+            <h3>Planilhas (<span id="queuedCount">0</span>)</h3>
+            <ul id="queuedSheetsList"></ul>
+          </div>
+        </section>
+      </aside>
+
+      <section class="content">
+        <div class="tabs-bar">
+          <div class="tabs">
+            <button class="tab active" data-tab="na_fila">Na Fila <span class="count" id="cnt-na_fila">0</span></button>
+            <button class="tab" data-tab="enviado">Enviados <span class="count" id="cnt-enviado">0</span></button>
+            <button class="tab" data-tab="duplicado">Duplicados <span class="count" id="cnt-duplicado">0</span></button>
+            <button class="tab" data-tab="erro">Erros <span class="count" id="cnt-erro">0</span></button>
+          </div>
+          <button id="btnClear" class="btn-ghost">Limpar tela</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Cliente</th>
+                <th>Telefone</th>
+                <th>Valor</th>
+                <th>Detalhes / Link</th>
+                <th class="col-actions">Ações</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody">
+              <tr><td colspan="5" class="empty">Nenhuma planilha carregada ainda.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
   </div>
 
   <script src="app.js"></script>

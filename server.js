@@ -15,10 +15,17 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Lista de agentes configurável
 const AGENTES = [
   { id: '69cc0f0d439b8ef0ecf9125c', nome: 'Cecilia Rufino', email: 'cecilia.rufino@nextfit.com.br' }
 ];
+
+// Middleware: bloqueia ações se não estiver conectado na Next Fit
+function requireAuth(req, res, next) {
+  if (!nextfit.getAuthStatus().connected) {
+    return res.status(401).json({ error: 'Faça login com sua conta Next Fit (e-mail, senha e 2FA) primeiro.' });
+  }
+  next();
+}
 
 app.get('/api/config', (req, res) => {
   res.json({
@@ -27,7 +34,6 @@ app.get('/api/config', (req, res) => {
   });
 });
 
-// Login Next Fit (e-mail, senha, 2FA)
 app.post('/api/auth/login', async (req, res) => {
   try {
     const status = await nextfit.loginNextFit(req.body);
@@ -42,8 +48,7 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// Upload de planilha (CSV ou XLSX)
-app.post('/api/upload', upload.single('file'), (req, res) => {
+app.post('/api/upload', requireAuth, upload.single('file'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
 
@@ -75,14 +80,26 @@ app.post('/api/upload', upload.single('file'), (req, res) => {
   }
 });
 
-// Controles da fila
-app.post('/api/queue/pause', (req, res) => { queue.pauseQueue(); res.json({ ok: true }); });
-app.post('/api/queue/resume', (req, res) => { queue.resumeQueue(); res.json({ ok: true }); });
-app.post('/api/queue/cancel', (req, res) => { queue.cancelQueue(); res.json({ ok: true }); });
-app.post('/api/queue/clear', (req, res) => { queue.clearFinished(); res.json({ ok: true }); });
+app.post('/api/queue/approve/:sheetId', requireAuth, (req, res) => {
+  try {
+    queue.approveSheet(req.params.sheetId);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
 
-// Reenviar mesmo assim (Duplicados ou Erros)
-app.post('/api/queue/retry/:id', async (req, res) => {
+app.post('/api/queue/discard/:sheetId', requireAuth, (req, res) => {
+  queue.discardSheet(req.params.sheetId);
+  res.json({ ok: true });
+});
+
+app.post('/api/queue/pause', requireAuth, (req, res) => { queue.pauseQueue(); res.json({ ok: true }); });
+app.post('/api/queue/resume', requireAuth, (req, res) => { queue.resumeQueue(); res.json({ ok: true }); });
+app.post('/api/queue/cancel', requireAuth, (req, res) => { queue.cancelQueue(); res.json({ ok: true }); });
+app.post('/api/queue/clear', requireAuth, (req, res) => { queue.clearFinished(); res.json({ ok: true }); });
+
+app.post('/api/queue/retry/:id', requireAuth, async (req, res) => {
   try {
     const item = await queue.retryItem(req.params.id, true);
     res.json({ ok: true, item });
@@ -91,8 +108,7 @@ app.post('/api/queue/retry/:id', async (req, res) => {
   }
 });
 
-// Busca global (lupinha): fila atual + histórico do banco
-app.get('/api/search', async (req, res) => {
+app.get('/api/search', requireAuth, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     if (!q) return res.json({ session: [], history: [] });
@@ -115,7 +131,6 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
-// SSE em tempo real
 app.get('/api/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');

@@ -9,8 +9,8 @@ const sseClients = new Set();
 const state = {
   status: 'idle', // idle | running | paused
   activeSheet: null,
-  sheetQueue: [],
-  items: [], // Todos os itens da sessão atual
+  sheets: [], // { id, fileName, total, preparedCount, status, options }
+  items: [],
   countdown: 0
 };
 
@@ -30,20 +30,19 @@ function addSSEClient(res) {
 }
 
 function getSnapshot() {
-  const counts = { na_fila: 0, processando: 0, enviado: 0, duplicado: 0, erro: 0 };
+  const counts = { na_fila: 0, processando: 0, enviado: 0, duplicado: 0, erro: 0, preparando: 0 };
   for (const item of state.items) {
     if (counts[item.status] !== undefined) counts[item.status]++;
   }
   return {
     status: state.status,
     activeSheet: state.activeSheet,
-    sheetQueue: state.sheetQueue.map(s => ({
+    sheets: state.sheets.map(s => ({
       id: s.id,
       fileName: s.fileName,
-      total: s.rows.length,
-      agenteId: s.options.agenteId,
-      tag: s.options.tag,
-      modoDialogo: s.options.modoDialogo
+      total: s.total,
+      preparedCount: s.preparedCount,
+      status: s.status // preparando | aguardando_aprovacao | aprovada | disparando | concluida | cancelada
     })),
     counts,
     countdown: state.countdown,
@@ -67,7 +66,14 @@ function extrairIdCadastro(row) {
 
 function enqueueSheet(fileName, rows, options) {
   const sheetId = crypto.randomUUID().slice(0, 8);
-  const sheet = { id: sheetId, fileName, rows, options };
+  const sheet = {
+    id: sheetId,
+    fileName,
+    total: rows.length,
+    preparedCount: 0,
+    status: 'preparando',
+    options
+  };
 
   const newItems = rows.map((row, idx) => {
     const telefoneRaw = row.celular_dono || row.telefone || row.Telefone || '';
@@ -84,7 +90,7 @@ function enqueueSheet(fileName, rows, options) {
       telefone,
       valor: formatarValor(row.valortotalfatura || row.valor),
       linkPagamento: null,
-      status: 'na_fila', // na_fila | processando | enviado | duplicado | erro
+      status: 'preparando', // preparando | na_fila | processando | enviado | duplicado | erro
       erro: null,
       chatId: null,
       chatUrl: null,
@@ -94,30 +100,97 @@ function enqueueSheet(fileName, rows, options) {
     };
   });
 
+  state.sheets.push(sheet);
   state.items.push(...newItems);
-  state.sheetQueue.push(sheet);
+  broadcast();
+
+  // Inicia preparação dos links em background
+  prepareSheet(sheet);
+
+  return { sheetId, total: newItems.length };
+}
+
+async function prepareSheet(sheet) {
+  const sheetItems = state.items.filter(i => i.sheetId === sheet.id);
+
+  for (const item of sheetItems) {
+    if (sheet.status === 'cancelada') break;
+
+    try {
+      if (!item.telefone) {
+        throw new Error('Telefone inválido ou ausente na planilha');
+      }
+      if (!item.idCadastro) {
+        throw new Error('Idcadastro não encontrado na linha');
+      }
+
+      // 1. Checa duplicidade no banco
+      const existing = await db.findLastByPhone(item.telefone);
+      if (existing) {
+        item.status = 'duplicado';
+        item.ultimoEnvio = existing.enviado_em;
+        item.chatId = existing.chat_id;
+        item.chatUrl = existing.chat_id
+          ? `https://s22.chatguru.app/chats#${existing.chat_id}`
+          : 'https://s22.chatguru.app/chats';
+        item.erro = `Já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
+        sheet.preparedCount++;
+        broadcast();
+        continue;
+      }
+
+      // 2. Gera o link de pagamento na API Next Fit
+      const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
+      item.linkPagamento = fatura.link;
+      item.status = 'na_fila';
+    } catch (err) {
+      item.status = 'erro';
+      item.erro = err.message || 'Erro ao gerar link';
+    }
+
+    sheet.preparedCount++;
+    broadcast();
+  }
+
+  if (sheet.status !== 'cancelada') {
+    sheet.status = 'aguardando_aprovacao';
+    broadcast();
+  }
+}
+
+function approveSheet(sheetId) {
+  const sheet = state.sheets.find(s => s.id === sheetId);
+  if (!sheet) throw new Error('Planilha não encontrada.');
+  if (sheet.status !== 'aguardando_aprovacao') {
+    throw new Error('A planilha ainda está preparando os links ou já foi aprovada.');
+  }
+
+  sheet.status = 'aprovada';
   broadcast();
 
   if (state.status === 'idle') {
     runWorker();
   }
-  return { sheetId, total: newItems.length };
 }
 
-async function processItem(item, forceBypassDuplicate = false) {
+function discardSheet(sheetId) {
+  const sheet = state.sheets.find(s => s.id === sheetId);
+  if (!sheet) return;
+  sheet.status = 'cancelada';
+  state.items = state.items.filter(i => i.sheetId !== sheetId);
+  state.sheets = state.sheets.filter(s => s.id !== sheetId);
+  broadcast();
+}
+
+async function dispatchItem(item, forceBypassDuplicate = false) {
   item.status = 'processando';
   item.erro = null;
   broadcast();
 
   try {
-    if (!item.telefone) {
-      throw new Error('Telefone inválido ou ausente na planilha');
-    }
-    if (!item.idCadastro) {
-      throw new Error('Idcadastro não encontrado na linha');
-    }
+    if (!item.telefone) throw new Error('Telefone inválido ou ausente');
+    if (!item.idCadastro) throw new Error('Idcadastro ausente');
 
-    // 1. Verifica duplicidade no banco (a menos que seja reenvio manual)
     if (!forceBypassDuplicate) {
       const existing = await db.findLastByPhone(item.telefone);
       if (existing) {
@@ -129,15 +202,16 @@ async function processItem(item, forceBypassDuplicate = false) {
           : 'https://s22.chatguru.app/chats';
         item.erro = `Já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
         broadcast();
-        return false; // Não precisa dormir 3s pois não disparou
+        return false;
       }
     }
 
-    // 2. Busca link de pagamento na API Next Fit
-    const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
-    item.linkPagamento = fatura.link;
+    // Se ainda não tem link (ex: reenvio de duplicado ou retry de erro), gera agora
+    if (!item.linkPagamento) {
+      const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
+      item.linkPagamento = fatura.link;
+    }
 
-    // 3. Dispara no ChatGuru
     const result = await chatguru.dispararContato({
       numero: item.telefone,
       nome: item.nome,
@@ -154,7 +228,6 @@ async function processItem(item, forceBypassDuplicate = false) {
     item.dialogLabel = result.dialogLabel;
     item.ultimoEnvio = new Date().toISOString();
 
-    // 4. Registra no log SOMENTE em caso de sucesso
     await db.saveSuccessLog({
       telefone: item.telefone,
       nome: item.nome,
@@ -197,12 +270,15 @@ async function runWorker() {
   cancelRequested = false;
   broadcast();
 
-  while (state.sheetQueue.length > 0 && !cancelRequested) {
-    const sheet = state.sheetQueue.shift();
-    state.activeSheet = { id: sheet.id, fileName: sheet.fileName, total: sheet.rows.length };
+  while (!cancelRequested) {
+    const nextSheet = state.sheets.find(s => s.status === 'aprovada');
+    if (!nextSheet) break;
+
+    nextSheet.status = 'disparando';
+    state.activeSheet = { id: nextSheet.id, fileName: nextSheet.fileName, total: nextSheet.total };
     broadcast();
 
-    const sheetItems = state.items.filter(i => i.sheetId === sheet.id && i.status === 'na_fila');
+    const sheetItems = state.items.filter(i => i.sheetId === nextSheet.id && i.status === 'na_fila');
 
     for (const item of sheetItems) {
       if (cancelRequested) break;
@@ -211,15 +287,20 @@ async function runWorker() {
       }
       if (cancelRequested) break;
 
-      const dispatched = await processItem(item, false);
+      const dispatched = await dispatchItem(item, false);
       if (dispatched && !cancelRequested) {
         await sleepWithCountdown(SLEEP_MS);
       }
     }
+
+    nextSheet.status = cancelRequested ? 'cancelada' : 'concluida';
+    broadcast();
   }
 
   if (cancelRequested) {
-    state.sheetQueue = [];
+    for (const s of state.sheets) {
+      if (s.status === 'aprovada') s.status = 'cancelada';
+    }
     for (const item of state.items) {
       if (item.status === 'na_fila') {
         item.status = 'erro';
@@ -258,13 +339,14 @@ function cancelQueue() {
 async function retryItem(itemId, forceBypassDuplicate = true) {
   const item = state.items.find(i => i.id === itemId);
   if (!item) throw new Error('Contato não encontrado na sessão atual');
-  await processItem(item, forceBypassDuplicate);
+  await dispatchItem(item, forceBypassDuplicate);
   return item;
 }
 
 function clearFinished() {
   if (state.status === 'idle') {
     state.items = [];
+    state.sheets = [];
     broadcast();
   }
 }
@@ -273,6 +355,8 @@ module.exports = {
   addSSEClient,
   getSnapshot,
   enqueueSheet,
+  approveSheet,
+  discardSheet,
   pauseQueue,
   resumeQueue,
   cancelQueue,
