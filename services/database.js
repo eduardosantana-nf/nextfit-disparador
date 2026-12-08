@@ -32,6 +32,12 @@ async function initDB() {
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS nome_fantasia TEXT;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS valor_num NUMERIC(12,2) DEFAULT 0;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS operador VARCHAR(120);
+      UPDATE dispatch_logs
+      SET valor_num = COALESCE(
+        NULLIF(REPLACE(REPLACE(REGEXP_REPLACE(valor, '[^0-9,.]', '', 'g'), '.', ''), ',', '.'), '')::NUMERIC(12,2),
+        0
+      )
+      WHERE (valor_num IS NULL OR valor_num = 0) AND valor IS NOT NULL AND valor <> '';
       CREATE INDEX IF NOT EXISTS idx_dispatch_telefone ON dispatch_logs (telefone);
       CREATE INDEX IF NOT EXISTS idx_dispatch_status ON dispatch_logs (status);
     `);
