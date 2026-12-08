@@ -1,0 +1,129 @@
+const express = require('express');
+const path = require('path');
+const multer = require('multer');
+const { parse } = require('csv-parse/sync');
+const XLSX = require('xlsx');
+
+const db = require('./services/database');
+const nextfit = require('./services/nextfit');
+const queue = require('./services/queue');
+
+const app = express();
+const upload = multer({ storage: multer.memoryStorage() });
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+// Lista de agentes configurável
+const AGENTES = [
+  { id: '69cc0f0d439b8ef0ecf9125c', nome: 'Cecilia Rufino', email: 'cecilia.rufino@nextfit.com.br' }
+];
+
+app.get('/api/config', (req, res) => {
+  res.json({
+    agentes: AGENTES,
+    auth: nextfit.getAuthStatus()
+  });
+});
+
+// Login Next Fit (e-mail, senha, 2FA)
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const status = await nextfit.loginNextFit(req.body);
+    res.json({ ok: true, auth: status });
+  } catch (err) {
+    res.status(401).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  nextfit.logoutNextFit();
+  res.json({ ok: true });
+});
+
+// Upload de planilha (CSV ou XLSX)
+app.post('/api/upload', upload.single('file'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+
+    const ext = path.extname(req.file.originalname).toLowerCase();
+    let rows = [];
+
+    if (ext === '.csv') {
+      const text = req.file.buffer.toString('utf8');
+      rows = parse(text, { columns: true, skip_empty_lines: true, relax_column_count: true, bom: true });
+    } else if (ext === '.xlsx' || ext === '.xls') {
+      const wb = XLSX.read(req.file.buffer, { type: 'buffer' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+    } else {
+      return res.status(400).json({ error: 'Formato não suportado. Envie .csv ou .xlsx.' });
+    }
+
+    if (!rows.length) return res.status(400).json({ error: 'A planilha está vazia.' });
+
+    const result = queue.enqueueSheet(req.file.originalname, rows, {
+      agenteId: req.body.agenteId || AGENTES[0].id,
+      tag: req.body.tag || '',
+      modoDialogo: req.body.modoDialogo || 'auto'
+    });
+
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Controles da fila
+app.post('/api/queue/pause', (req, res) => { queue.pauseQueue(); res.json({ ok: true }); });
+app.post('/api/queue/resume', (req, res) => { queue.resumeQueue(); res.json({ ok: true }); });
+app.post('/api/queue/cancel', (req, res) => { queue.cancelQueue(); res.json({ ok: true }); });
+app.post('/api/queue/clear', (req, res) => { queue.clearFinished(); res.json({ ok: true }); });
+
+// Reenviar mesmo assim (Duplicados ou Erros)
+app.post('/api/queue/retry/:id', async (req, res) => {
+  try {
+    const item = await queue.retryItem(req.params.id, true);
+    res.json({ ok: true, item });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+// Busca global (lupinha): fila atual + histórico do banco
+app.get('/api/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.json({ session: [], history: [] });
+
+    const digits = q.replace(/\D/g, '');
+    const qLower = q.toLowerCase();
+    const snap = queue.getSnapshot();
+
+    const session = snap.items.filter(i =>
+      (digits && i.telefone && i.telefone.includes(digits)) ||
+      (digits && i.telefoneRaw && i.telefoneRaw.replace(/\D/g, '').includes(digits)) ||
+      i.nome.toLowerCase().includes(qLower) ||
+      String(i.idCadastro) === q
+    );
+
+    const history = await db.searchLogs(q);
+    res.json({ session, history });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// SSE em tempo real
+app.get('/api/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+  queue.addSSEClient(res);
+});
+
+db.initDB().then(() => {
+  app.listen(PORT, () => console.log(`Servidor Next Fit Disparador rodando na porta ${PORT}`));
+});

@@ -1,0 +1,153 @@
+const BASE_URL = 'https://apiadm.nextfit.com.br/api';
+
+let authState = {
+  accessToken: null,
+  refreshToken: null,
+  expiresAt: 0,
+  userEmail: null
+};
+
+async function loginNextFit({ username, password, code }) {
+  const body = new URLSearchParams({
+    username,
+    password,
+    grant_type: 'password',
+    code: String(code || '').trim()
+  });
+
+  const res = await fetch(`${BASE_URL}/token`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Origin': 'https://adm.nextfit.com.br',
+      'Referer': 'https://adm.nextfit.com.br/'
+    },
+    body: body.toString()
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || data.Message || `Falha no login Next Fit (HTTP ${res.status})`);
+  }
+
+  authState = {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    expiresAt: Date.now() + ((data.expires_in || 1800) - 120) * 1000,
+    userEmail: username
+  };
+
+  return getAuthStatus();
+}
+
+async function refreshAccessToken() {
+  if (!authState.refreshToken) throw new Error('Sessão Next Fit expirada. Faça login novamente.');
+
+  const body = new URLSearchParams({
+    grant_type: 'refresh_token',
+    refresh_token: authState.refreshToken
+  });
+
+  const res = await fetch(`${BASE_URL}/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    authState = { accessToken: null, refreshToken: null, expiresAt: 0, userEmail: null };
+    throw new Error('Refresh token expirado. Reconecte sua conta Next Fit.');
+  }
+
+  authState.accessToken = data.access_token;
+  if (data.refresh_token) authState.refreshToken = data.refresh_token;
+  authState.expiresAt = Date.now() + ((data.expires_in || 1800) - 120) * 1000;
+}
+
+async function getValidToken() {
+  if (!authState.accessToken) {
+    throw new Error('Next Fit não conectado. Faça login no topo do painel.');
+  }
+  if (Date.now() >= authState.expiresAt) {
+    await refreshAccessToken();
+  }
+  return authState.accessToken;
+}
+
+function getAuthStatus() {
+  return {
+    connected: Boolean(authState.accessToken),
+    userEmail: authState.userEmail,
+    expiresAt: authState.expiresAt
+  };
+}
+
+function logoutNextFit() {
+  authState = { accessToken: null, refreshToken: null, expiresAt: 0, userEmail: null };
+}
+
+async function obterLinkPagamento(codigoCadastro) {
+  const token = await getValidToken();
+
+  const filter = JSON.stringify([
+    { property: 'CodigoCadastro', operator: 'equal', value: String(codigoCadastro), and: false }
+  ]);
+  const sort = JSON.stringify([
+    { property: 'MesAno', direction: 'desc', format: 'DD/MM/YYYY' }
+  ]);
+
+  const urlListar = `${BASE_URL}/CadastroFatura/Listar?filter=${encodeURIComponent(filter)}&limit=12&page=1&sort=${encodeURIComponent(sort)}`;
+
+  const resListar = await fetch(urlListar, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Origin': 'https://adm.nextfit.com.br',
+      'Referer': 'https://adm.nextfit.com.br/'
+    }
+  });
+
+  if (resListar.status === 401) {
+    await refreshAccessToken();
+    return obterLinkPagamento(codigoCadastro);
+  }
+
+  const dataListar = await resListar.json().catch(() => ({}));
+  if (!resListar.ok || !dataListar.Success) {
+    throw new Error(dataListar.Message || `Erro ao listar faturas (HTTP ${resListar.status})`);
+  }
+
+  const faturas = dataListar.Content || [];
+  const faturaAberta = faturas.find(f => f.Status === 1);
+
+  if (!faturaAberta) {
+    throw new Error(`Nenhuma fatura em aberto (Status 1) encontrada para o cadastro ${codigoCadastro}`);
+  }
+
+  const resGuid = await fetch(`${BASE_URL}/CadastroFatura/GerarGuidFatura`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json;charset=UTF-8',
+      'Origin': 'https://adm.nextfit.com.br',
+      'Referer': 'https://adm.nextfit.com.br/'
+    },
+    body: JSON.stringify({ Codigo: faturaAberta.Id })
+  });
+
+  const dataGuid = await resGuid.json().catch(() => ({}));
+  const guid = (dataGuid && dataGuid.Content) || faturaAberta.TokenPublico;
+
+  if (!guid) {
+    throw new Error(`Não foi possível gerar GUID da fatura ${faturaAberta.Id}`);
+  }
+
+  return {
+    link: `https://publico.nextfit.com.br/fatura/pix/${guid}/false`,
+    faturaId: faturaAberta.Id,
+    valorApi: faturaAberta.ValorTotal
+  };
+}
+
+module.exports = { loginNextFit, logoutNextFit, getAuthStatus, obterLinkPagamento };
