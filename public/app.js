@@ -1,5 +1,8 @@
 let currentTab = 'na_fila';
 let snapshot = { status: 'idle', items: [], counts: {}, sheets: [], activeSheet: null, countdown: 0 };
+let dbHistory = [];
+let dailyChartInstance = null;
+let statusChartInstance = null;
 
 const $ = id => document.getElementById(id);
 
@@ -23,23 +26,69 @@ function connectSSE() {
   });
 }
 
+async function loadHistoryAndDashboard() {
+  try {
+    const [histRes, dashRes] = await Promise.all([
+      fetch('/api/history'),
+      fetch('/api/dashboard')
+    ]);
+    if (histRes.ok) {
+      const h = await histRes.json();
+      dbHistory = (h.rows || []).map(r => ({
+        id: `db-${r.id}`,
+        fromDb: true,
+        idCadastro: r.id_cadastro || '-',
+        nome: r.nome || 'Cliente',
+        nomeFantasia: r.nome_fantasia || '',
+        telefone: r.telefone,
+        telefoneRaw: r.telefone,
+        valor: r.valor || '0,00',
+        status: r.status || 'enviado',
+        erro: r.erro,
+        chatUrl: r.chat_id ? `https://s22.chatguru.app/chats#${r.chat_id}` : null,
+        ultimoEnvio: r.enviado_em,
+        dialogLabel: r.enviado_em ? new Date(r.enviado_em).toLocaleString('pt-BR') : 'Histórico'
+      }));
+      render();
+    }
+    if (dashRes.ok) {
+      renderDashboard(await dashRes.json());
+    }
+  } catch (e) {
+    console.error('Erro ao carregar histórico/dashboard:', e);
+  }
+}
+
 function updateAuthUI(auth) {
   if (auth && auth.connected) {
     $('loginGate').classList.add('hidden');
     $('appShell').classList.remove('hidden');
     $('authLabel').textContent = auth.userEmail;
+    loadHistoryAndDashboard();
   } else {
     $('loginGate').classList.remove('hidden');
     $('appShell').classList.add('hidden');
   }
 }
 
+function getMergedItems() {
+  // Combina sessão atual + histórico do banco (evitando duplicar visualmente o mesmo telefone+status)
+  const sessionKeys = new Set(snapshot.items.map(i => `${i.telefone}_${i.status}`));
+  const historyOnly = dbHistory.filter(h => !sessionKeys.has(`${h.telefone}_${h.status}`));
+  return [...snapshot.items, ...historyOnly];
+}
+
 function render() {
-  const c = snapshot.counts || {};
-  $('cnt-na_fila').textContent = (c.na_fila || 0) + (c.processando || 0) + (c.preparando || 0);
-  $('cnt-enviado').textContent = c.enviado || 0;
-  $('cnt-duplicado').textContent = c.duplicado || 0;
-  $('cnt-erro').textContent = c.erro || 0;
+  const all = getMergedItems();
+  const cntFila = snapshot.items.filter(i => ['na_fila', 'processando', 'preparando'].includes(i.status)).length;
+  const cntEnv = all.filter(i => i.status === 'enviado').length;
+  const cntDup = all.filter(i => i.status === 'duplicado').length;
+  const cntErr = all.filter(i => i.status === 'erro').length;
+
+  $('cnt-na_fila').textContent = cntFila;
+  $('cnt-enviado').textContent = cntEnv;
+  $('cnt-duplicado').textContent = cntDup;
+  $('cnt-erro').textContent = cntErr;
 
   const badge = $('queueStateBadge');
   badge.className = `badge ${snapshot.status}`;
@@ -66,26 +115,22 @@ function render() {
   $('queuedSheetsList').innerHTML = sheets.map(s => {
     let statusText = '';
     let actions = '';
+    const pulados = s.puladosJaEnviados > 0 ? ` • ${s.puladosJaEnviados} já enviados pulados` : '';
 
     if (s.status === 'preparando') {
-      statusText = `Gerando links (${s.preparedCount}/${s.total})...`;
+      statusText = `Gerando links (${s.preparedCount}/${s.total})${pulados}`;
       actions = `<button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Cancelar</button>`;
     } else if (s.status === 'aguardando_aprovacao') {
-      statusText = `Links prontos (${s.total}) — Aguardando aprovação`;
+      statusText = `Lote pronto (${s.total})${pulados}`;
       actions = `
         <div class="sheet-card-actions">
           <button class="btn-approve" onclick="approveSheet('${s.id}')">Aprovar e Disparar</button>
           <button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Descartar</button>
         </div>`;
-    } else if (s.status === 'aprovada') {
-      statusText = 'Aprovada — Na fila de disparo';
-    } else if (s.status === 'disparando') {
-      statusText = 'Disparando agora...';
-    } else if (s.status === 'concluida') {
-      statusText = 'Concluída';
-    } else {
-      statusText = 'Cancelada';
-    }
+    } else if (s.status === 'aprovada') statusText = 'Aprovada — Na fila';
+    else if (s.status === 'disparando') statusText = 'Disparando agora...';
+    else if (s.status === 'concluida') statusText = `Concluída${pulados}`;
+    else statusText = 'Cancelada';
 
     return `
       <li class="sheet-card">
@@ -98,13 +143,13 @@ function render() {
       </li>`;
   }).join('');
 
-  renderTable();
+  if (currentTab !== 'dashboard') renderTable(all);
 }
 
-function renderTable() {
-  const items = snapshot.items.filter(i =>
+function renderTable(allItems) {
+  const items = allItems.filter(i =>
     currentTab === 'na_fila'
-      ? (i.status === 'na_fila' || i.status === 'processando' || i.status === 'preparando')
+      ? ['na_fila', 'processando', 'preparando'].includes(i.status)
       : i.status === currentTab
   );
 
@@ -127,26 +172,26 @@ function renderTable() {
       detalhe = '<span class="ok-text">Disparando no ChatGuru...</span>';
     } else if (item.status === 'enviado') {
       detalhe = `<span class="ok-text">Enviado (${item.dialogLabel || 'OK'})</span>`;
-      if (item.chatUrl) {
-        acoes = `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>`;
-      }
+      if (item.chatUrl) acoes = `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>`;
     } else if (item.status === 'duplicado') {
       detalhe = `<span class="dup-text">${item.erro || 'Já enviado anteriormente'}</span>`;
       acoes = `
         <div class="actions-group">
           ${item.chatUrl ? `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>` : ''}
-          <button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Reenviar mesmo assim</button>
+          ${!item.fromDb ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Reenviar mesmo assim</button>` : ''}
         </div>`;
     } else if (item.status === 'erro') {
       detalhe = `<span class="error-text">${item.erro || 'Falha no envio'}</span>`;
-      acoes = `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Tentar novamente</button>`;
+      acoes = !item.fromDb
+        ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Tentar novamente</button>`
+        : '<span class="sub">Histórico</span>';
     }
 
     return `
       <tr>
         <td>
           <strong>${item.nome}</strong>
-          <div class="sub">ID ${item.idCadastro || '-'} • ${item.nomeFantasia || item.sheetName}</div>
+          <div class="sub">ID ${item.idCadastro || '-'} • ${item.nomeFantasia || item.sheetName || 'Banco'}</div>
         </td>
         <td class="mono">${item.telefone || item.telefoneRaw}</td>
         <td class="mono">R$ ${item.valor}</td>
@@ -156,28 +201,78 @@ function renderTable() {
   }).join('');
 }
 
+function renderDashboard(data) {
+  const k = data.kpis || {};
+  const totalTentativas = (k.total_enviados || 0) + (k.total_erros || 0);
+  const taxa = totalTentativas > 0 ? ((k.total_enviados / totalTentativas) * 100).toFixed(1) : '0.0';
+
+  $('kpiEnviados').textContent = k.total_enviados || 0;
+  $('kpiValor').textContent = (k.valor_total_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  $('kpiTaxa').textContent = `${taxa}%`;
+  $('kpiErros').textContent = k.total_erros || 0;
+
+  if (dailyChartInstance) dailyChartInstance.destroy();
+  dailyChartInstance = new Chart($('dailyChart'), {
+    type: 'bar',
+    data: {
+      labels: (data.daily || []).map(d => d.dia),
+      datasets: [
+        { label: 'Enviados', data: (data.daily || []).map(d => d.enviados), backgroundColor: '#7C3AED', borderRadius: 4 },
+        { label: 'Erros', data: (data.daily || []).map(d => d.erros), backgroundColor: '#EF4444', borderRadius: 4 }
+      ]
+    },
+    options: {
+      plugins: { legend: { labels: { color: '#9CA3AF' } } },
+      scales: {
+        x: { ticks: { color: '#9CA3AF' }, grid: { color: '#1F1F2E' } },
+        y: { ticks: { color: '#9CA3AF' }, grid: { color: '#1F1F2E' } }
+      }
+    }
+  });
+
+  if (statusChartInstance) statusChartInstance.destroy();
+  statusChartInstance = new Chart($('statusChart'), {
+    type: 'doughnut',
+    data: {
+      labels: ['Enviados', 'Duplicados', 'Erros'],
+      datasets: [{
+        data: [k.total_enviados || 0, k.total_duplicados || 0, k.total_erros || 0],
+        backgroundColor: ['#10B981', '#F59E0B', '#EF4444'],
+        borderWidth: 0
+      }]
+    },
+    options: { plugins: { legend: { position: 'bottom', labels: { color: '#9CA3AF' } } } }
+  });
+
+  $('topErrorsList').innerHTML = (data.topErrors && data.topErrors.length)
+    ? data.topErrors.map(e => `<li><span class="error-text">${e.motivo}</span><strong class="mono">${e.qtd}</strong></li>`).join('')
+    : '<li class="sub">Nenhum erro registrado no banco.</li>';
+}
+
 window.approveSheet = async id => {
   const res = await fetch(`/api/queue/approve/${id}`, { method: 'POST' });
   const data = await res.json();
   if (!res.ok) alert(data.error || 'Erro ao aprovar planilha.');
 };
-
 window.discardSheet = async id => {
-  if (confirm('Descartar esta planilha?')) {
-    await fetch(`/api/queue/discard/${id}`, { method: 'POST' });
-  }
+  if (confirm('Descartar esta planilha?')) await fetch(`/api/queue/discard/${id}`, { method: 'POST' });
 };
-
-window.retryItem = async id => {
-  await fetch(`/api/queue/retry/${id}`, { method: 'POST' });
-};
+window.retryItem = async id => { await fetch(`/api/queue/retry/${id}`, { method: 'POST' }); };
 
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentTab = btn.dataset.tab;
-    renderTable();
+    if (currentTab === 'dashboard') {
+      $('tableView').classList.add('hidden');
+      $('dashboardView').classList.remove('hidden');
+      loadHistoryAndDashboard();
+    } else {
+      $('dashboardView').classList.add('hidden');
+      $('tableView').classList.remove('hidden');
+      render();
+    }
   });
 });
 
@@ -197,6 +292,7 @@ $('uploadForm').addEventListener('submit', async e => {
   fd.append('tag', $('tagInput').value);
   fd.append('modoDialogo', $('dialogoSelect').value);
   fd.append('filtro', $('filtroSelect').value);
+  fd.append('lote', $('loteInput').value || 0);
 
   const res = await fetch('/api/upload', { method: 'POST', body: fd });
   const data = await res.json();
@@ -210,9 +306,7 @@ $('btnPause').addEventListener('click', () => {
   fetch(snapshot.status === 'paused' ? '/api/queue/resume' : '/api/queue/pause', { method: 'POST' });
 });
 $('btnCancel').addEventListener('click', () => {
-  if (confirm('Cancelar todos os disparos pendentes na fila?')) {
-    fetch('/api/queue/cancel', { method: 'POST' });
-  }
+  if (confirm('Cancelar todos os disparos pendentes na fila?')) fetch('/api/queue/cancel', { method: 'POST' });
 });
 $('btnClear').addEventListener('click', () => fetch('/api/queue/clear', { method: 'POST' }));
 
@@ -265,8 +359,8 @@ $('globalSearch').addEventListener('input', e => {
         info: i.erro || i.dialogLabel || 'Sessão atual', url: i.chatUrl
       })),
       ...data.history.map(h => ({
-        nome: h.nome, tel: h.telefone, status: 'HISTÓRICO',
-        info: `Enviado em ${new Date(h.enviado_em).toLocaleString('pt-BR')}`,
+        nome: h.nome, tel: h.telefone, status: (h.status || 'ENVIADO').toUpperCase(),
+        info: `${h.erro || 'Enviado'} • ${new Date(h.enviado_em).toLocaleString('pt-BR')}`,
         url: h.chat_id ? `https://s22.chatguru.app/chats#${h.chat_id}` : null
       }))
     ];

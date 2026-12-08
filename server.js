@@ -19,7 +19,6 @@ const AGENTES = [
   { id: '69cc0f0d439b8ef0ecf9125c', nome: 'Cecilia Rufino', email: 'cecilia.rufino@nextfit.com.br' }
 ];
 
-// Middleware: bloqueia ações se não estiver conectado na Next Fit
 function requireAuth(req, res, next) {
   if (!nextfit.getAuthStatus().connected) {
     return res.status(401).json({ error: 'Faça login com sua conta Next Fit (e-mail, senha e 2FA) primeiro.' });
@@ -28,10 +27,7 @@ function requireAuth(req, res, next) {
 }
 
 app.get('/api/config', (req, res) => {
-  res.json({
-    agentes: AGENTES,
-    auth: nextfit.getAuthStatus()
-  });
+  res.json({ agentes: AGENTES, auth: nextfit.getAuthStatus() });
 });
 
 app.post('/api/auth/login', async (req, res) => {
@@ -48,7 +44,7 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/upload', requireAuth, upload.single('file'), (req, res) => {
+app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
 
@@ -81,25 +77,41 @@ app.post('/api/upload', requireAuth, upload.single('file'), (req, res) => {
       return res.status(400).json({ error: 'Nenhum cliente da planilha atende ao filtro selecionado (7 a 13 dias sem acesso).' });
     }
 
-    const result = queue.enqueueSheet(req.file.originalname, rows, {
+    const result = await queue.enqueueSheet(req.file.originalname, rows, {
       agenteId: req.body.agenteId || AGENTES[0].id,
       tag: req.body.tag || '',
-      modoDialogo: req.body.modoDialogo || 'auto'
+      modoDialogo: req.body.modoDialogo || 'auto',
+      lote: req.body.lote || 0,
+      operador: nextfit.getAuthStatus().userEmail
     });
 
     res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/history', requireAuth, async (req, res) => {
+  try {
+    const rows = await db.getRecentHistory(300);
+    res.json({ rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/dashboard', requireAuth, async (req, res) => {
+  try {
+    const stats = await db.getDashboardStats();
+    res.json(stats);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 app.post('/api/queue/approve/:sheetId', requireAuth, (req, res) => {
-  try {
-    queue.approveSheet(req.params.sheetId);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: err.message });
-  }
+  try { queue.approveSheet(req.params.sheetId); res.json({ ok: true }); }
+  catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 app.post('/api/queue/discard/:sheetId', requireAuth, (req, res) => {

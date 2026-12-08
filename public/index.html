@@ -7,9 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <!-- Tela de Bloqueio (Login obrigatório) -->
   <div id="loginGate" class="login-gate">
     <div class="login-card">
       <div class="brand" style="margin-bottom: 18px;">
@@ -19,7 +19,7 @@
           <span>Acesso ADM Next Fit</span>
         </div>
       </div>
-      <p class="modal-desc">Entre com seu e-mail, senha e código do Authenticator do Painel ADM para liberar o sistema e gerar os links de pagamento.</p>
+      <p class="modal-desc">Entre com seu e-mail, senha e código do Authenticator do Painel ADM para liberar o sistema, consultar o histórico e gerar links.</p>
       <form id="loginForm">
         <div class="field">
           <label>E-mail Next Fit</label>
@@ -39,7 +39,6 @@
     </div>
   </div>
 
-  <!-- Painel Principal -->
   <div id="appShell" class="hidden">
     <header class="topbar">
       <div class="brand">
@@ -103,6 +102,11 @@
               </select>
             </div>
 
+            <div class="field">
+              <label>Tamanho do Lote (pula já enviados)</label>
+              <input type="number" id="loteInput" min="0" placeholder="0 = Enviar todos" value="30" class="mono" />
+            </div>
+
             <button type="submit" class="btn-primary" id="btnEnqueue">Carregar e Gerar Links</button>
           </form>
         </section>
@@ -137,11 +141,12 @@
             <button class="tab" data-tab="enviado">Enviados <span class="count" id="cnt-enviado">0</span></button>
             <button class="tab" data-tab="duplicado">Duplicados <span class="count" id="cnt-duplicado">0</span></button>
             <button class="tab" data-tab="erro">Erros <span class="count" id="cnt-erro">0</span></button>
+            <button class="tab" data-tab="dashboard">Dashboard</button>
           </div>
-          <button id="btnClear" class="btn-ghost">Limpar tela</button>
+          <button id="btnClear" class="btn-ghost">Limpar sessão</button>
         </div>
 
-        <div class="table-wrap">
+        <div id="tableView" class="table-wrap">
           <table>
             <thead>
               <tr>
@@ -156,6 +161,43 @@
               <tr><td colspan="5" class="empty">Nenhuma planilha carregada ainda.</td></tr>
             </tbody>
           </table>
+        </div>
+
+        <div id="dashboardView" class="dashboard-wrap hidden">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span>Total Enviados</span>
+              <strong id="kpiEnviados" class="mono">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Valor Cobrado</span>
+              <strong id="kpiValor" class="mono">R$ 0,00</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Taxa de Sucesso</span>
+              <strong id="kpiTaxa" class="mono">0%</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Total de Erros</span>
+              <strong id="kpiErros" class="mono">0</strong>
+            </div>
+          </div>
+
+          <div class="charts-grid">
+            <div class="chart-card">
+              <h3>Disparos nos últimos 14 dias</h3>
+              <canvas id="dailyChart" height="140"></canvas>
+            </div>
+            <div class="chart-card">
+              <h3>Distribuição Geral</h3>
+              <canvas id="statusChart" height="140"></canvas>
+            </div>
+          </div>
+
+          <div class="chart-card" style="margin-top: 16px;">
+            <h3>Principais Motivos de Erro</h3>
+            <ul id="topErrorsList" class="errors-list"></ul>
+          </div>
         </div>
       </section>
     </main>
