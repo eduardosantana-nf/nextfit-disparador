@@ -55,16 +55,24 @@ function normalizarDataISO(valor) {
 
   const str = String(valor).trim();
 
-  // Formato brasileiro: DD/MM/YYYY (com ou sem hora)
-  const br = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (br) {
-    return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
-  }
-
-  // Formato ISO: YYYY-MM-DD (com ou sem hora)
+  // Formato ISO: YYYY-MM-DD
   const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (iso) {
     return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+
+  // Formato com barra: MM/DD/YYYY (padrão da planilha) ou DD/MM/YYYY
+  const slash = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (slash) {
+    const p1 = parseInt(slash[1], 10);
+    const p2 = parseInt(slash[2], 10);
+    const ano = slash[3];
+
+    // Se p1 > 12, é garantido que está em DD/MM/YYYY; caso contrário, usa MM/DD/YYYY
+    const mes = p1 > 12 ? p2 : p1;
+    const dia = p1 > 12 ? p1 : p2;
+
+    return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
   }
 
   return '';
