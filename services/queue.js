@@ -395,6 +395,7 @@ function clearFinished() {
 }
 
 module.exports = {
+  broadcast,
   addSSEClient,
   getSnapshot,
   enqueueSheet,

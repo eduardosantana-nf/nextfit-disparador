@@ -306,3 +306,33 @@ tr:hover td { background: rgba(255,255,255,0.02); }
   display: flex; justify-content: space-between; font-size: 12px;
   padding: 8px 10px; background: var(--bg-panel); border-radius: 6px; border: 1px solid var(--border);
 }
+
+/* Barra de Progresso de Verificação */
+.sync-progress {
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+.sync-progress-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--lilac-text);
+  margin-bottom: 8px;
+}
+.sync-progress-track {
+  width: 100%;
+  height: 8px;
+  background: var(--bg-elevated);
+  border-radius: 99px;
+  overflow: hidden;
+}
+.sync-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--purple-main), var(--green));
+  border-radius: 99px;
+  transition: width 0.2s ease;
+}

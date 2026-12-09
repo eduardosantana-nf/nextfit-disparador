@@ -24,6 +24,20 @@ function connectSSE() {
     snapshot = JSON.parse(e.data);
     render();
   });
+  evt.addEventListener('sync_progress', e => {
+    const p = JSON.parse(e.data);
+    const box = $('syncProgressBox');
+    if (p.running) {
+      box.classList.remove('hidden');
+      $('syncProgressFill').style.width = `${p.percent}%`;
+      $('syncProgressPct').textContent = `${p.percent}%`;
+      $('syncProgressLabel').textContent = `Verificando ${p.current} de ${p.total} disparos... (${p.novosRecuperados} recuperados)`;
+    } else {
+      $('syncProgressFill').style.width = '100%';
+      $('syncProgressPct').textContent = '100%';
+      setTimeout(() => box.classList.add('hidden'), 1200);
+    }
+  });
 }
 
 async function loadHistoryAndDashboard() {

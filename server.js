@@ -158,14 +158,27 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   }
 });
 
+let isSyncingPayments = false;
+
 app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
+  if (isSyncingPayments) {
+    return res.status(409).json({ error: 'Já existe uma verificação de pagamentos em andamento.' });
+  }
+
+  isSyncingPayments = true;
   try {
     const pendentes = await db.getPendingPaymentChecks();
+    const total = pendentes.length;
     let verificados = 0;
     let novosPagos = 0;
     let novosRecuperados = 0;
+    let erros = 0;
+    let primeiroErro = null;
 
-    for (const item of pendentes) {
+    queue.broadcast('sync_progress', { running: true, current: 0, total, percent: 0, novosRecuperados: 0 });
+
+    for (let i = 0; i < total; i++) {
+      const item = pendentes[i];
       try {
         const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em);
         verificados++;
@@ -175,13 +188,23 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
           if (result.recuperado) novosRecuperados++;
         }
       } catch (err) {
+        erros++;
+        if (!primeiroErro) primeiroErro = err.message;
         console.error(`[SYNC] Erro cadastro ${item.id_cadastro}:`, err.message);
       }
+
+      const current = i + 1;
+      const percent = total > 0 ? Math.round((current / total) * 100) : 100;
+      queue.broadcast('sync_progress', { running: true, current, total, percent, novosRecuperados });
     }
 
-    res.json({ ok: true, verificados, novosPagos, novosRecuperados });
+    queue.broadcast('sync_progress', { running: false, current: total, total, percent: 100, novosRecuperados });
+    res.json({ ok: true, totalPendentes: total, verificados, novosPagos, novosRecuperados, erros, primeiroErro });
   } catch (err) {
+    queue.broadcast('sync_progress', { running: false, current: 0, total: 0, percent: 0 });
     res.status(500).json({ error: err.message });
+  } finally {
+    isSyncingPayments = false;
   }
 });
 
