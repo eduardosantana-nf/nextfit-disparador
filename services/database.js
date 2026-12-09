@@ -36,6 +36,7 @@ async function initDB() {
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS recuperado BOOLEAN DEFAULT FALSE;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS data_pagamento TIMESTAMPTZ;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS valor_recuperado NUMERIC(12,2) DEFAULT 0;
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS fatura_id VARCHAR(40);
 
       UPDATE dispatch_logs
       SET valor_num = COALESCE(
@@ -132,13 +133,14 @@ async function saveLog(entry) {
   if (pool) {
     await pool.query(
       `INSERT INTO dispatch_logs
-        (telefone, nome, nome_fantasia, id_cadastro, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        (telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         entry.telefone || '',
         entry.nome || 'Cliente',
         entry.nome_fantasia || '',
         entry.id_cadastro || '',
+        entry.fatura_id || null,
         entry.valor || '0,00',
         valorNum,
         entry.link_pagamento || null,
@@ -162,7 +164,7 @@ async function saveLog(entry) {
 async function getPendingPaymentChecks() {
   if (pool) {
     const res = await pool.query(`
-      SELECT id, id_cadastro, nome, telefone, valor_num, enviado_em
+      SELECT id, id_cadastro, fatura_id, nome, telefone, valor_num, enviado_em
       FROM dispatch_logs
       WHERE (status = 'enviado' OR status IS NULL)
         AND (pago IS NULL OR pago = FALSE)

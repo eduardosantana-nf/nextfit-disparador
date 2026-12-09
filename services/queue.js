@@ -126,6 +126,7 @@ async function enqueueSheet(fileName, rows, options) {
     chatUrl: null,
     ultimoEnvio: null,
     dialogLabel: null,
+    faturaId: null,
     options
   }));
 
@@ -178,6 +179,7 @@ async function prepareSheet(sheet) {
 
       const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
       item.linkPagamento = fatura.link;
+      item.faturaId = fatura.faturaId ? String(fatura.faturaId) : null;
       item.status = 'na_fila';
     } catch (err) {
       item.status = 'erro';
@@ -255,6 +257,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
     if (!item.linkPagamento) {
       const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
       item.linkPagamento = fatura.link;
+      item.faturaId = fatura.faturaId ? String(fatura.faturaId) : null;
     }
 
     const result = await chatguru.dispararContato({
@@ -285,6 +288,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       agente_id: item.options.agenteId,
       tag: item.options.tag,
       status: 'enviado',
+      fatura_id: item.faturaId || null,
       operador: item.options.operador
     });
 

@@ -150,7 +150,7 @@ async function obterLinkPagamento(codigoCadastro) {
   };
 }
 
-async function verificarPagamento(codigoCadastro, enviadoEm) {
+async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   const token = await getValidToken();
 
   const filter = JSON.stringify([
@@ -173,7 +173,7 @@ async function verificarPagamento(codigoCadastro, enviadoEm) {
 
   if (res.status === 401) {
     await refreshAccessToken();
-    return verificarPagamento(codigoCadastro, enviadoEm);
+    return verificarPagamento(codigoCadastro, enviadoEm, faturaId);
   }
 
   const data = await res.json().catch(() => ({}));
@@ -183,7 +183,23 @@ async function verificarPagamento(codigoCadastro, enviadoEm) {
 
   const faturas = data.Content || [];
 
-  // Compara apenas a DATA (YYYY-MM-DD) em Brasília para evitar erro de fuso/horário zerado
+  // 1. Verificação cirúrgica pelo ID exato da fatura cobrada
+  if (faturaId) {
+    const faturaAlvo = faturas.find(f => String(f.Id) === String(faturaId));
+    if (faturaAlvo) {
+      if (faturaAlvo.Status === 2) {
+        return {
+          pago: true,
+          recuperado: true,
+          dataPagamento: faturaAlvo.DataPagamento || null,
+          valorRecuperado: Number(faturaAlvo.ValorTotal || faturaAlvo.Valor || 0)
+        };
+      }
+      return { pago: false, recuperado: false };
+    }
+  }
+
+  // 2. Fallback para disparos antigos (anteriores a esta atualização, sem fatura_id)
   const diaDisparo = new Date(enviadoEm).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
   const faturaRecuperada = faturas.find(f => {
@@ -201,7 +217,6 @@ async function verificarPagamento(codigoCadastro, enviadoEm) {
     };
   }
 
-  // Se não há mais nenhuma fatura em aberto (Status 1) e existe fatura paga, também conta como recuperado
   const temAberta = faturas.some(f => f.Status === 1);
   if (!temAberta && faturas.some(f => f.Status === 2)) {
     const ultimaPaga = faturas.find(f => f.Status === 2);

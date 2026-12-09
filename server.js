@@ -181,7 +181,7 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
     for (let i = 0; i < total; i++) {
       const item = pendentes[i];
       try {
-        const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em);
+        const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em, item.fatura_id);
         verificados++;
         if (result.pago) {
           await db.markPaymentStatus(item.id, result);
