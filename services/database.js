@@ -38,6 +38,9 @@ async function initDB() {
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS valor_recuperado NUMERIC(12,2) DEFAULT 0;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS fatura_id VARCHAR(40);
 
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS detectado_em TIMESTAMPTZ;
+      UPDATE dispatch_logs SET detectado_em = NOW() WHERE pago = TRUE AND detectado_em IS NULL;
+
       UPDATE dispatch_logs
       SET valor_num = COALESCE(
         NULLIF(REPLACE(REPLACE(REGEXP_REPLACE(valor, '[^0-9,.]', '', 'g'), '.', ''), ',', '.'), '')::NUMERIC(12,2),
@@ -181,7 +184,7 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
   if (pool) {
     await pool.query(
       `UPDATE dispatch_logs
-       SET pago = $1, recuperado = $2, data_pagamento = $3, valor_recuperado = $4
+       SET pago = $1, recuperado = $2, data_pagamento = $3, valor_recuperado = $4, detectado_em = NOW()
        WHERE id = $5`,
       [pago, recuperado, dataPagamento || null, valorRecuperado || 0, id]
     );
@@ -245,9 +248,11 @@ async function getDashboardStats(period = 'all') {
                 THEN EXTRACT(EPOCH FROM (data_pagamento - enviado_em))
               WHEN (data_pagamento + INTERVAL '3 hours') >= enviado_em
                 THEN EXTRACT(EPOCH FROM ((data_pagamento + INTERVAL '3 hours') - enviado_em))
+              WHEN detectado_em >= enviado_em
+                THEN EXTRACT(EPOCH FROM (detectado_em - enviado_em))
               ELSE NULL
             END
-          ) FILTER (WHERE recuperado = TRUE AND data_pagamento IS NOT NULL),
+          ) FILTER (WHERE recuperado = TRUE),
           0
         )::float AS tempo_medio_segundos
       FROM dispatch_logs
