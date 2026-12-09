@@ -161,10 +161,13 @@ async function obterLinkPagamento(codigoCadastro) {
 
   const faturas = dataListar.Content || [];
   const mesAtual = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7); // Ex: "2026-12"
-  const faturaAberta = faturas.find(f => f.Status === 1 && String(f.MesAno || '').startsWith(mesAtual));
+  const faturaAberta = faturas.find(f => {
+    const mesFatura = String(f.MesAno || '').slice(0, 7);
+    return f.Status === 1 && (!mesFatura || mesFatura <= mesAtual);
+  });
 
   if (!faturaAberta) {
-    const err = new Error(`Nenhuma fatura em aberto (Status 1) no mês atual (${mesAtual}) encontrada para o cadastro ${codigoCadastro}`);
+    const err = new Error(`Nenhuma fatura em aberto (Status 1) encontrada para o cadastro ${codigoCadastro}`);
     err.code = 'NO_OPEN_INVOICE';
     throw err;
   }
