@@ -104,8 +104,11 @@
             </div>
 
             <div class="field">
-              <label>Previsão de Cancelamento (opcional)</label>
-              <input type="date" id="dataCancelamentoInput" />
+              <label>Previsão de Cancelamento (De / Até)</label>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <input type="date" id="dataCancelamentoInicio" title="Data inicial" style="width:100%; min-width:0; padding:8px 6px; font-size:12px;" />
+                <input type="date" id="dataCancelamentoFim" title="Data final" style="width:100%; min-width:0; padding:8px 6px; font-size:12px;" />
+              </div>
             </div>
 
             <div class="field">

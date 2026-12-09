@@ -125,15 +125,22 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
       });
     }
 
-    const dataCancelamento = String(req.body.dataCancelamento || '').trim(); // YYYY-MM-DD
-    if (dataCancelamento) {
+    const dataInicio = String(req.body.dataCancelamentoInicio || '').trim(); // YYYY-MM-DD
+    const dataFim = String(req.body.dataCancelamentoFim || '').trim(); // YYYY-MM-DD
+    if (dataInicio || dataFim) {
       rows = rows.filter(row => {
-        const prevBruta =
-          row['Previsão de Cancelamento'] ??
-          row['Previsao de Cancelamento'] ??
-          row['previsao_de_cancelamento'] ??
-          '';
-        return normalizarDataISO(prevBruta) === dataCancelamento;
+        const keyPrev = Object.keys(row).find(k => {
+          const normKey = k
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .trim().toLowerCase().replace(/\s+/g, ' ');
+          return normKey === 'previsao de cancelamento' || normKey === 'previsao_de_cancelamento';
+        });
+        const prevBruta = keyPrev ? row[keyPrev] : '';
+        const dataISO = normalizarDataISO(prevBruta);
+        if (!dataISO) return false;
+        if (dataInicio && dataISO < dataInicio) return false;
+        if (dataFim && dataISO > dataFim) return false;
+        return true;
       });
     }
 
