@@ -142,7 +142,7 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
 
 app.get('/api/history', requireAuth, async (req, res) => {
   try {
-    const rows = await db.getRecentHistory(300);
+    const rows = await db.getRecentHistory(2000);
     res.json({ rows });
   } catch (err) {
     res.status(500).json({ error: err.message });

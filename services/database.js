@@ -191,12 +191,12 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
   }
 }
 
-async function getRecentHistory(limit = 300) {
+async function getRecentHistory() {
   if (pool) {
-    const res = await pool.query(`SELECT * FROM dispatch_logs ORDER BY enviado_em DESC LIMIT $1`, [limit]);
+    const res = await pool.query(`SELECT * FROM dispatch_logs ORDER BY enviado_em DESC`);
     return res.rows;
   }
-  return readLocal().sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em)).slice(0, limit);
+  return readLocal().sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em));
 }
 
 async function searchLogs(query) {
