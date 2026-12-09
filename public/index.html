@@ -169,9 +169,17 @@
         </div>
 
         <div id="dashboardView" class="dashboard-wrap hidden">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-            <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
-            <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+            <div class="period-pills">
+              <button class="period-btn" data-period="day">Hoje</button>
+              <button class="period-btn" data-period="week">7 dias</button>
+              <button class="period-btn" data-period="month">Este Mês</button>
+              <button class="period-btn active" data-period="all">Tudo</button>
+            </div>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
+              <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
+            </div>
           </div>
 
           <div id="syncProgressBox" class="sync-progress hidden">
@@ -200,6 +208,10 @@
             <div class="kpi-card">
               <span>Taxa de Pagamento</span>
               <strong id="kpiTaxaPagamento" class="mono" style="color:#10B981;">0%</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Tempo Médio p/ Pagar</span>
+              <strong id="kpiTempoMedio" class="mono">—</strong>
             </div>
           </div>
 

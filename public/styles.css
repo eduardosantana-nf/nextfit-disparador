@@ -275,9 +275,32 @@ tr:hover td { background: rgba(255,255,255,0.02); }
 .dashboard-wrap { padding: 20px; }
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 14px;
   margin-bottom: 18px;
+}
+
+.period-pills {
+  display: inline-flex;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 4px;
+}
+.period-btn {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 6px;
+}
+.period-btn:hover { color: var(--text-main); }
+.period-btn.active {
+  background: var(--purple-deep);
+  color: var(--lilac-text);
+  border: 1px solid var(--purple-main);
 }
 .kpi-card {
   background: var(--bg-base);

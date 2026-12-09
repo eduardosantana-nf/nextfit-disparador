@@ -120,12 +120,10 @@ async function enviarComRetentativa(action, extras) {
   }
 }
 
-async function dispararContato({ numero, nome, valorFormatado, linkPagamento, modoDialogo, userId, tag }) {
-  // 1. Garante contato no ChatGuru
+async function executarFluxoNoNumero({ numero, nome, valorFormatado, linkPagamento, modoDialogo, userId, tag }) {
   const contato = await garantirContatoNoGuru(numero, nome, userId);
   let chatId = contato.chatId;
 
-  // 2. Atualiza campos personalizados
   const resFields = await enviarComRetentativa('chat_update_custom_fields', {
     chat_number: numero,
     field__link_pagamento_retencao: linkPagamento,
@@ -133,7 +131,6 @@ async function dispararContato({ numero, nome, valorFormatado, linkPagamento, mo
   });
   chatId = chatId || extrairChatId(resFields.json);
 
-  // 3. Direciona agente (caso já existisse e precise transferir)
   if (userId) {
     await postChatGuru('chat_update_user', {
       chat_number: numero,
@@ -141,7 +138,6 @@ async function dispararContato({ numero, nome, valorFormatado, linkPagamento, mo
     }).catch(() => {});
   }
 
-  // 4. Aplica tag (se informada)
   if (tag && tag.trim()) {
     await postChatGuru('chat_add_tag', {
       chat_number: numero,
@@ -149,7 +145,6 @@ async function dispararContato({ numero, nome, valorFormatado, linkPagamento, mo
     }).catch(() => {});
   }
 
-  // 5. Dispara diálogo (Manhã ou Tarde)
   const dialogo = selecionarDialogo(modoDialogo);
   const resDialog = await enviarComRetentativa('dialog_execute', {
     chat_number: numero,
@@ -163,6 +158,40 @@ async function dispararContato({ numero, nome, valorFormatado, linkPagamento, mo
     dialogId: dialogo.id,
     dialogLabel: dialogo.label
   };
+}
+
+async function dispararContato(params) {
+  try {
+    return await executarFluxoNoNumero(params);
+  } catch (err) {
+    const isNotFound = err.message && (err.message.includes('Chat não encontrado') || err.message.includes('n\\u00e3o encontrado'));
+    const numeroAlt = alternarNonoDigito(params.numero);
+
+    if (isNotFound && numeroAlt) {
+      console.log(`[CHATGURU] Tentando variação do 9º dígito: ${params.numero} -> ${numeroAlt}`);
+      try {
+        return await executarFluxoNoNumero({ ...params, numero: numeroAlt });
+      } catch (err2) {
+        throw new Error(`Chat não encontrado (provavelmente número sem WhatsApp): ${params.numero}`);
+      }
+    }
+    throw err;
+  }
+}
+
+function alternarNonoDigito(numero) {
+  // numero chega no formato 55 + DDD (2) + 8 ou 9 dígitos
+  if (!numero || !numero.startsWith('55')) return null;
+  const ddd = numero.slice(2, 4);
+  const resto = numero.slice(4);
+
+  if (resto.length === 8) {
+    return `55${ddd}9${resto}`; // adiciona o 9
+  }
+  if (resto.length === 9 && resto.startsWith('9')) {
+    return `55${ddd}${resto.slice(1)}`; // remove o 9
+  }
+  return null;
 }
 
 module.exports = {

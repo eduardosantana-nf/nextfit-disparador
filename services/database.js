@@ -216,8 +216,17 @@ async function searchLogs(query) {
     .slice(0, 50);
 }
 
-async function getDashboardStats() {
+async function getDashboardStats(period = 'all') {
   if (pool) {
+    let dateFilter = 'TRUE';
+    if (period === 'day') {
+      dateFilter = `DATE(enviado_em AT TIME ZONE 'America/Sao_Paulo') = DATE(NOW() AT TIME ZONE 'America/Sao_Paulo')`;
+    } else if (period === 'week') {
+      dateFilter = `enviado_em >= NOW() - INTERVAL '7 days'`;
+    } else if (period === 'month') {
+      dateFilter = `DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') = DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')`;
+    }
+
     const kpiRes = await pool.query(`
       SELECT
         COUNT(*) FILTER (WHERE status = 'enviado' OR status IS NULL)::int AS total_enviados,
@@ -226,9 +235,19 @@ async function getDashboardStats() {
         COALESCE(SUM(valor_num) FILTER (WHERE status = 'enviado' OR status IS NULL), 0)::float AS valor_total_cobrado,
         COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS total_recuperados,
         COALESCE(SUM(valor_recuperado) FILTER (WHERE recuperado = TRUE), 0)::float AS valor_total_recuperado,
-        COUNT(*) FILTER (WHERE (status = 'enviado' OR status IS NULL) AND (pago IS NULL OR pago = FALSE))::int AS pendentes_verificacao
+        COUNT(*) FILTER (WHERE (status = 'enviado' OR status IS NULL) AND (pago IS NULL OR pago = FALSE))::int AS pendentes_verificacao,
+        COALESCE(
+          AVG(EXTRACT(EPOCH FROM (data_pagamento - enviado_em)))
+          FILTER (WHERE recuperado = TRUE AND data_pagamento IS NOT NULL AND data_pagamento >= enviado_em),
+          0
+        )::float AS tempo_medio_segundos
       FROM dispatch_logs
+      WHERE ${dateFilter}
     `);
+
+    const dailyFilter = period === 'all'
+      ? `enviado_em >= NOW() - INTERVAL '14 days'`
+      : dateFilter;
 
     const dailyRes = await pool.query(`
       SELECT
@@ -238,7 +257,7 @@ async function getDashboardStats() {
         COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS recuperados,
         COUNT(*) FILTER (WHERE status = 'erro')::int AS erros
       FROM dispatch_logs
-      WHERE enviado_em >= NOW() - INTERVAL '14 days'
+      WHERE ${dailyFilter}
       GROUP BY dia, data_ord
       ORDER BY data_ord ASC
     `);
@@ -248,7 +267,7 @@ async function getDashboardStats() {
         COALESCE(LEFT(erro, 65), 'Erro desconhecido') AS motivo,
         COUNT(*)::int AS qtd
       FROM dispatch_logs
-      WHERE status = 'erro'
+      WHERE status = 'erro' AND ${dateFilter}
       GROUP BY motivo
       ORDER BY qtd DESC
       LIMIT 6
@@ -258,7 +277,11 @@ async function getDashboardStats() {
   }
 
   return {
-    kpis: { total_enviados: 0, total_erros: 0, total_duplicados: 0, valor_total_cobrado: 0, total_recuperados: 0, valor_total_recuperado: 0, pendentes_verificacao: 0 },
+    kpis: {
+      total_enviados: 0, total_erros: 0, total_duplicados: 0,
+      valor_total_cobrado: 0, total_recuperados: 0, valor_total_recuperado: 0,
+      pendentes_verificacao: 0, tempo_medio_segundos: 0
+    },
     daily: [],
     topErrors: []
   };

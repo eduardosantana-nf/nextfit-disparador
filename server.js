@@ -151,7 +151,8 @@ app.get('/api/history', requireAuth, async (req, res) => {
 
 app.get('/api/dashboard', requireAuth, async (req, res) => {
   try {
-    const stats = await db.getDashboardStats();
+    const period = ['day', 'week', 'month', 'all'].includes(req.query.period) ? req.query.period : 'all';
+    const stats = await db.getDashboardStats(period);
     res.json(stats);
   } catch (err) {
     res.status(500).json({ error: err.message });

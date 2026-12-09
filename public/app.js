@@ -3,6 +3,7 @@ let snapshot = { status: 'idle', items: [], counts: {}, sheets: [], activeSheet:
 let dbHistory = [];
 let dailyChartInstance = null;
 let statusChartInstance = null;
+let currentPeriod = 'all';
 
 const $ = id => document.getElementById(id);
 
@@ -44,7 +45,7 @@ async function loadHistoryAndDashboard() {
   try {
     const [histRes, dashRes] = await Promise.all([
       fetch('/api/history'),
-      fetch('/api/dashboard')
+      fetch(`/api/dashboard?period=${currentPeriod}`)
     ]);
     if (histRes.ok) {
       const h = await histRes.json();
@@ -215,6 +216,18 @@ function renderTable(allItems) {
   }).join('');
 }
 
+function formatarTempoMedio(segundos) {
+  if (!segundos || segundos <= 0) return '—';
+  const mins = Math.round(segundos / 60);
+  if (mins < 60) return `${mins} min`;
+  const horas = Math.floor(mins / 60);
+  const restoMins = mins % 60;
+  if (horas < 24) return restoMins > 0 ? `${horas}h ${restoMins}m` : `${horas}h`;
+  const dias = Math.floor(horas / 24);
+  const restoHoras = horas % 24;
+  return restoHoras > 0 ? `${dias}d ${restoHoras}h` : `${dias}d`;
+}
+
 function renderDashboard(data) {
   const k = data.kpis || {};
   const enviados = k.total_enviados || 0;
@@ -225,6 +238,7 @@ function renderDashboard(data) {
   $('kpiValor').textContent = (k.valor_total_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   $('kpiRecuperado').textContent = (k.valor_total_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   $('kpiTaxaPagamento').textContent = `${taxaPag}% (${recuperados})`;
+  $('kpiTempoMedio').textContent = formatarTempoMedio(k.tempo_medio_segundos);
   $('syncStatusText').textContent = `${k.pendentes_verificacao || 0} disparos aguardando verificação de pagamento.`;
 
   if (dailyChartInstance) dailyChartInstance.destroy();
@@ -308,6 +322,15 @@ document.querySelectorAll('.tab').forEach(btn => {
       $('tableView').classList.remove('hidden');
       render();
     }
+  });
+});
+
+document.querySelectorAll('.period-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.period-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentPeriod = btn.dataset.period;
+    loadHistoryAndDashboard();
   });
 });
 
