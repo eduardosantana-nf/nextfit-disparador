@@ -44,6 +44,13 @@ async function initDB() {
       )
       WHERE (valor_num IS NULL OR valor_num = 0) AND valor IS NOT NULL AND valor <> '';
 
+      UPDATE dispatch_logs
+      SET recuperado = TRUE,
+          valor_recuperado = COALESCE(NULLIF(valor_recuperado, 0), valor_num)
+      WHERE pago = TRUE
+        AND (recuperado IS NULL OR recuperado = FALSE)
+        AND (status = 'enviado' OR status IS NULL);
+
       CREATE INDEX IF NOT EXISTS idx_dispatch_telefone ON dispatch_logs (telefone);
       CREATE INDEX IF NOT EXISTS idx_dispatch_status ON dispatch_logs (status);
       CREATE INDEX IF NOT EXISTS idx_dispatch_pago ON dispatch_logs (pago);

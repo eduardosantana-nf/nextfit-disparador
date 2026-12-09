@@ -182,12 +182,15 @@ async function verificarPagamento(codigoCadastro, enviadoEm) {
   }
 
   const faturas = data.Content || [];
-  const dtDisparo = new Date(enviadoEm).getTime();
 
-  // Procura fatura com Status 2 (Pago) cujo DataPagamento seja posterior ao disparo
-  const faturaRecuperada = faturas.find(f =>
-    f.Status === 2 && f.DataPagamento && new Date(f.DataPagamento).getTime() > dtDisparo
-  );
+  // Compara apenas a DATA (YYYY-MM-DD) em Brasília para evitar erro de fuso/horário zerado
+  const diaDisparo = new Date(enviadoEm).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
+  const faturaRecuperada = faturas.find(f => {
+    if (f.Status !== 2 || !f.DataPagamento) return false;
+    const diaPag = String(f.DataPagamento).slice(0, 10);
+    return diaPag >= diaDisparo;
+  });
 
   if (faturaRecuperada) {
     return {
@@ -198,15 +201,15 @@ async function verificarPagamento(codigoCadastro, enviadoEm) {
     };
   }
 
-  // Se não há mais nenhuma fatura em aberto (Status 1) e existe fatura paga anterior, marca como pago para não rechecar
+  // Se não há mais nenhuma fatura em aberto (Status 1) e existe fatura paga, também conta como recuperado
   const temAberta = faturas.some(f => f.Status === 1);
   if (!temAberta && faturas.some(f => f.Status === 2)) {
     const ultimaPaga = faturas.find(f => f.Status === 2);
     return {
       pago: true,
-      recuperado: false,
+      recuperado: true,
       dataPagamento: ultimaPaga?.DataPagamento || null,
-      valorRecuperado: 0
+      valorRecuperado: Number(ultimaPaga?.ValorTotal || ultimaPaga?.Valor || 0)
     };
   }
 
