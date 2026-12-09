@@ -103,11 +103,13 @@ function render() {
   const cntPago = all.filter(i => i.status === 'enviado' && i.pago).length;
   const cntDup = all.filter(i => i.status === 'duplicado').length;
   const cntErr = all.filter(i => i.status === 'erro').length;
+  const cntSemFatura = all.filter(i => i.status === 'sem_fatura').length;
 
   $('cnt-na_fila').textContent = cntFila;
   $('cnt-enviado').textContent = cntEnv;
   $('cnt-pago').textContent = cntPago;
   $('cnt-duplicado').textContent = cntDup;
+  $('cnt-sem_fatura').textContent = cntSemFatura;
   $('cnt-erro').textContent = cntErr;
 
   const badge = $('queueStateBadge');
@@ -211,6 +213,9 @@ function renderTable(allItems) {
           ${item.chatUrl ? `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>` : ''}
           ${!item.fromDb ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Reenviar mesmo assim</button>` : ''}
         </div>`;
+    } else if (item.status === 'sem_fatura') {
+      detalhe = `<span class="sub">${item.erro || 'Sem fatura em aberto no mês'}</span>`;
+      acoes = admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : '';
     } else if (item.status === 'erro') {
       detalhe = `<span class="error-text">${item.erro || 'Falha no envio'}</span>`;
       acoes = `

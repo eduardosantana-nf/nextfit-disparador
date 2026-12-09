@@ -30,7 +30,7 @@ function addSSEClient(res) {
 }
 
 function getSnapshot() {
-  const counts = { na_fila: 0, processando: 0, enviado: 0, duplicado: 0, erro: 0, preparando: 0 };
+  const counts = { na_fila: 0, processando: 0, enviado: 0, duplicado: 0, sem_fatura: 0, erro: 0, preparando: 0 };
   for (const item of state.items) {
     if (counts[item.status] !== undefined) counts[item.status]++;
   }
@@ -182,7 +182,8 @@ async function prepareSheet(sheet) {
       item.faturaId = fatura.faturaId ? String(fatura.faturaId) : null;
       item.status = 'na_fila';
     } catch (err) {
-      item.status = 'erro';
+      const isNoInvoice = err.code === 'NO_OPEN_INVOICE' || String(err.message || '').startsWith('Nenhuma fatura em aberto');
+      item.status = isNoInvoice ? 'sem_fatura' : 'erro';
       item.erro = err.message || 'Erro ao gerar link';
       await db.saveLog({
         telefone: item.telefone || item.telefoneRaw,
@@ -190,7 +191,7 @@ async function prepareSheet(sheet) {
         nome_fantasia: item.nomeFantasia,
         id_cadastro: item.idCadastro,
         valor: item.valor,
-        status: 'erro',
+        status: item.status,
         erro: item.erro,
         operador: item.options.operador
       });
@@ -295,7 +296,8 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
     broadcast();
     return true;
   } catch (err) {
-    item.status = 'erro';
+    const isNoInvoice = err.code === 'NO_OPEN_INVOICE' || String(err.message || '').startsWith('Nenhuma fatura em aberto');
+    item.status = isNoInvoice ? 'sem_fatura' : 'erro';
     item.erro = err.message || 'Erro desconhecido';
     await db.saveLog({
       telefone: item.telefone || item.telefoneRaw,
@@ -304,7 +306,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       id_cadastro: item.idCadastro,
       valor: item.valor,
       link_pagamento: item.linkPagamento,
-      status: 'erro',
+      status: item.status,
       erro: item.erro,
       operador: item.options.operador
     });

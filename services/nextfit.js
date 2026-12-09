@@ -164,7 +164,9 @@ async function obterLinkPagamento(codigoCadastro) {
   const faturaAberta = faturas.find(f => f.Status === 1 && String(f.MesAno || '').startsWith(mesAtual));
 
   if (!faturaAberta) {
-    throw new Error(`Nenhuma fatura em aberto (Status 1) no mês atual (${mesAtual}) encontrada para o cadastro ${codigoCadastro}`);
+    const err = new Error(`Nenhuma fatura em aberto (Status 1) no mês atual (${mesAtual}) encontrada para o cadastro ${codigoCadastro}`);
+    err.code = 'NO_OPEN_INVOICE';
+    throw err;
   }
 
   const resGuid = await fetch(`${BASE_URL}/CadastroFatura/GerarGuidFatura`, {

@@ -52,6 +52,11 @@ async function initDB() {
       UPDATE dispatch_logs SET detectado_em = NOW() WHERE pago = TRUE AND detectado_em IS NULL;
 
       UPDATE dispatch_logs
+      SET status = 'sem_fatura'
+      WHERE status = 'erro'
+        AND erro ILIKE 'Nenhuma fatura em aberto%';
+
+      UPDATE dispatch_logs
       SET valor_num = COALESCE(
         NULLIF(REPLACE(REPLACE(REGEXP_REPLACE(valor, '[^0-9,.]', '', 'g'), '.', ''), ',', '.'), '')::NUMERIC(12,2),
         0
@@ -247,6 +252,7 @@ async function getDashboardStats(period = 'all') {
         COUNT(*) FILTER (WHERE status = 'enviado' OR status IS NULL)::int AS total_enviados,
         COUNT(*) FILTER (WHERE status = 'erro')::int AS total_erros,
         COUNT(*) FILTER (WHERE status = 'duplicado')::int AS total_duplicados,
+        COUNT(*) FILTER (WHERE status = 'sem_fatura')::int AS total_sem_fatura,
         COALESCE(SUM(valor_num) FILTER (WHERE status = 'enviado' OR status IS NULL), 0)::float AS valor_total_cobrado,
         COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS total_recuperados,
         COALESCE(SUM(valor_recuperado) FILTER (WHERE recuperado = TRUE), 0)::float AS valor_total_recuperado,
