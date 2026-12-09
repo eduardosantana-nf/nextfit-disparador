@@ -158,6 +158,7 @@ async function enqueueSheet(fileName, rows, options) {
     telefoneRaw,
     telefone,
     valor: formatarValor(row.valortotalfatura || row.valor),
+    valorMulta: null,
     dataMulta: extrairDataMulta(row),
     linkPagamento: null,
     status: 'preparando',
@@ -217,9 +218,16 @@ async function prepareSheet(sheet) {
         continue;
       }
 
-      const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
+      const [fatura, valorMulta] = await Promise.all([
+        nextfit.obterLinkPagamento(item.idCadastro),
+        nextfit.obterValorMulta(item.idCadastro)
+      ]);
       item.linkPagamento = fatura.link;
       item.faturaId = fatura.faturaId ? String(fatura.faturaId) : null;
+      item.valorMulta = valorMulta;
+      if (fatura.valorApi !== undefined && fatura.valorApi !== null) {
+        item.valor = formatarValor(fatura.valorApi);
+      }
       item.status = 'na_fila';
     } catch (err) {
       const isNoInvoice = err.code === 'NO_OPEN_INVOICE' || String(err.message || '').startsWith('Nenhuma fatura em aberto');
@@ -299,12 +307,20 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
       item.linkPagamento = fatura.link;
       item.faturaId = fatura.faturaId ? String(fatura.faturaId) : null;
+      if (fatura.valorApi !== undefined && fatura.valorApi !== null) {
+        item.valor = formatarValor(fatura.valorApi);
+      }
+    }
+
+    if (!item.valorMulta) {
+      item.valorMulta = await nextfit.obterValorMulta(item.idCadastro);
     }
 
     const result = await chatguru.dispararContato({
       numero: item.telefone,
       nome: item.nome,
       valorFormatado: item.valor,
+      valorMulta: item.valorMulta,
       linkPagamento: item.linkPagamento,
       dataMulta: item.dataMulta,
       modoDialogo: item.options.modoDialogo,

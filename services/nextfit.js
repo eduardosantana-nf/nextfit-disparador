@@ -128,6 +128,18 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000);
 
+function normalizarMesAno(valor) {
+  if (!valor) return '';
+  const str = String(valor).trim();
+  const iso = str.match(/^(\d{4})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}`;
+  const dmy = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}`;
+  const my = str.match(/^(\d{2})\/(\d{4})/);
+  if (my) return `${my[2]}-${my[1]}`;
+  return str.slice(0, 7);
+}
+
 async function obterLinkPagamento(codigoCadastro) {
   const token = await getValidToken();
 
@@ -144,8 +156,7 @@ async function obterLinkPagamento(codigoCadastro) {
     method: 'GET',
     headers: {
       'Authorization': `Bearer ${token}`,
-      'Origin': 'https://adm.nextfit.com.br',
-      'Referer': 'https://adm.nextfit.com.br/'
+      ...NEXTFIT_HEADERS
     }
   });
 
@@ -161,10 +172,22 @@ async function obterLinkPagamento(codigoCadastro) {
 
   const faturas = dataListar.Content || [];
   const mesAtual = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7); // Ex: "2026-12"
-  const faturaAberta = faturas.find(f => {
-    const mesFatura = String(f.MesAno || '').slice(0, 7);
-    return f.Status === 1 && (!mesFatura || mesFatura <= mesAtual);
-  });
+
+  // Ordena da mais antiga para a mais nova para priorizar faturas vencidas (ex: novembro antes de dezembro)
+  const faturasElegiveis = faturas
+    .filter(f => {
+      if (f.Status !== 1) return false;
+      const mesFatura = normalizarMesAno(f.MesAno);
+      return !mesFatura || mesFatura <= mesAtual;
+    })
+    .sort((a, b) => {
+      const mesA = normalizarMesAno(a.MesAno);
+      const mesB = normalizarMesAno(b.MesAno);
+      if (mesA !== mesB) return mesA.localeCompare(mesB);
+      return String(a.DataVencimento || '').localeCompare(String(b.DataVencimento || ''));
+    });
+
+  const faturaAberta = faturasElegiveis[0];
 
   if (!faturaAberta) {
     const err = new Error(`Nenhuma fatura em aberto (Status 1) encontrada para o cadastro ${codigoCadastro}`);
@@ -177,8 +200,7 @@ async function obterLinkPagamento(codigoCadastro) {
     headers: {
       'Authorization': `Bearer ${token}`,
       'Content-Type': 'application/json;charset=UTF-8',
-      'Origin': 'https://adm.nextfit.com.br',
-      'Referer': 'https://adm.nextfit.com.br/'
+      ...NEXTFIT_HEADERS
     },
     body: JSON.stringify({ Codigo: faturaAberta.Id })
   });
@@ -195,6 +217,37 @@ async function obterLinkPagamento(codigoCadastro) {
     faturaId: faturaAberta.Id,
     valorApi: faturaAberta.ValorTotal
   };
+}
+
+async function obterValorMulta(codigoCadastro) {
+  const token = await getValidToken();
+
+  const res = await fetch(`${BASE_URL}/Cadastro/CalcularCancelamento`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json;charset=UTF-8',
+      ...NEXTFIT_HEADERS
+    },
+    body: JSON.stringify({
+      CodigoCadastro: String(codigoCadastro),
+      DataCancelamento: new Date().toISOString()
+    })
+  });
+
+  if (res.status === 401) {
+    await refreshAccessToken();
+    return obterValorMulta(codigoCadastro);
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.Success || !data.Content) {
+    console.warn(`[NEXTFIT] Aviso ao calcular multa do cadastro ${codigoCadastro}:`, data.Message || `HTTP ${res.status}`);
+    return '0,00';
+  }
+
+  const valorMulta = Number(data.Content.ValorMulta || 0);
+  return valorMulta.toFixed(2).replace('.', ',');
 }
 
 async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
@@ -285,5 +338,6 @@ module.exports = {
   logoutNextFit,
   getAuthStatus,
   obterLinkPagamento,
+  obterValorMulta,
   verificarPagamento
 };
