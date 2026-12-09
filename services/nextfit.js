@@ -1,4 +1,10 @@
+const db = require('./database');
+
 const BASE_URL = 'https://apiadm.nextfit.com.br/api';
+const NEXTFIT_HEADERS = {
+  'Origin': 'https://adm.nextfit.com.br',
+  'Referer': 'https://adm.nextfit.com.br/'
+};
 
 let authState = {
   accessToken: null,
@@ -6,6 +12,17 @@ let authState = {
   expiresAt: 0,
   userEmail: null
 };
+
+async function initAuth() {
+  const saved = await db.loadAuthSession();
+  if (saved && saved.accessToken) {
+    authState = saved;
+    if (Date.now() >= authState.expiresAt) {
+      await refreshAccessToken().catch(() => {});
+    }
+    console.log(`[AUTH] Sessão Next Fit restaurada (${authState.userEmail || 'usuário'}).`);
+  }
+}
 
 async function loginNextFit({ username, password, code }) {
   const body = new URLSearchParams({
@@ -19,8 +36,7 @@ async function loginNextFit({ username, password, code }) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
-      'Origin': 'https://adm.nextfit.com.br',
-      'Referer': 'https://adm.nextfit.com.br/'
+      ...NEXTFIT_HEADERS
     },
     body: body.toString()
   });
@@ -32,16 +48,20 @@ async function loginNextFit({ username, password, code }) {
 
   authState = {
     accessToken: data.access_token,
-    refreshToken: data.refresh_token,
+    refreshToken: data.refresh_token || null,
     expiresAt: Date.now() + ((data.expires_in || 1800) - 120) * 1000,
     userEmail: username
   };
 
+  await db.saveAuthSession(authState);
   return getAuthStatus();
 }
 
 async function refreshAccessToken() {
-  if (!authState.refreshToken) throw new Error('Sessão Next Fit expirada. Faça login novamente.');
+  if (!authState.refreshToken) {
+    await logoutNextFit();
+    throw new Error('Sessão Next Fit expirada. Faça login novamente.');
+  }
 
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -50,19 +70,32 @@ async function refreshAccessToken() {
 
   const res = await fetch(`${BASE_URL}/token`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      ...NEXTFIT_HEADERS
+    },
     body: body.toString()
   });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) {
-    authState = { accessToken: null, refreshToken: null, expiresAt: 0, userEmail: null };
+    if (res.status === 400 || res.status === 401) {
+      await logoutNextFit();
+    }
     throw new Error('Refresh token expirado. Reconecte sua conta Next Fit.');
   }
 
   authState.accessToken = data.access_token;
   if (data.refresh_token) authState.refreshToken = data.refresh_token;
   authState.expiresAt = Date.now() + ((data.expires_in || 1800) - 120) * 1000;
+  await db.saveAuthSession(authState);
+}
+
+async function ensureFreshSession() {
+  if (!authState.accessToken) return;
+  if (Date.now() >= authState.expiresAt) {
+    await refreshAccessToken().catch(() => {});
+  }
 }
 
 async function getValidToken() {
@@ -83,9 +116,17 @@ function getAuthStatus() {
   };
 }
 
-function logoutNextFit() {
+async function logoutNextFit() {
   authState = { accessToken: null, refreshToken: null, expiresAt: 0, userEmail: null };
+  await db.clearAuthSession();
 }
+
+// Renova automaticamente a cada 10 minutos se estiver perto de expirar
+setInterval(() => {
+  if (authState.accessToken && authState.refreshToken && Date.now() >= authState.expiresAt - 120000) {
+    refreshAccessToken().catch(() => {});
+  }
+}, 10 * 60 * 1000);
 
 async function obterLinkPagamento(codigoCadastro) {
   const token = await getValidToken();

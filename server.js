@@ -26,7 +26,8 @@ function requireAuth(req, res, next) {
   next();
 }
 
-app.get('/api/config', (req, res) => {
+app.get('/api/config', async (req, res) => {
+  await nextfit.ensureFreshSession();
   res.json({ agentes: AGENTES, auth: nextfit.getAuthStatus() });
 });
 
@@ -39,8 +40,8 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-app.post('/api/auth/logout', (req, res) => {
-  nextfit.logoutNextFit();
+app.post('/api/auth/logout', async (req, res) => {
+  await nextfit.logoutNextFit();
   res.json({ ok: true });
 });
 
@@ -264,6 +265,7 @@ app.get('/api/events', (req, res) => {
   queue.addSSEClient(res);
 });
 
-db.initDB().then(() => {
+db.initDB().then(async () => {
+  await nextfit.initAuth();
   app.listen(PORT, () => console.log(`Servidor Next Fit Disparador rodando na porta ${PORT}`));
 });

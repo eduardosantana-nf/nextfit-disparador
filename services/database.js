@@ -27,6 +27,16 @@ async function initDB() {
         tag VARCHAR(100),
         enviado_em TIMESTAMPTZ DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS auth_session (
+        id INT PRIMARY KEY DEFAULT 1,
+        access_token TEXT,
+        refresh_token TEXT,
+        expires_at BIGINT DEFAULT 0,
+        user_email TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'enviado';
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS erro TEXT;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS nome_fantasia TEXT;
@@ -301,6 +311,53 @@ async function getDashboardStats(period = 'all') {
   };
 }
 
+const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
+
+async function saveAuthSession(session) {
+  if (pool) {
+    await pool.query(
+      `INSERT INTO auth_session (id, access_token, refresh_token, expires_at, user_email, updated_at)
+       VALUES (1, $1, $2, $3, $4, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         access_token = EXCLUDED.access_token,
+         refresh_token = EXCLUDED.refresh_token,
+         expires_at = EXCLUDED.expires_at,
+         user_email = EXCLUDED.user_email,
+         updated_at = NOW()`,
+      [session.accessToken, session.refreshToken, session.expiresAt || 0, session.userEmail || null]
+    );
+    return;
+  }
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(session, null, 2), 'utf8');
+}
+
+async function loadAuthSession() {
+  if (pool) {
+    const res = await pool.query(`SELECT * FROM auth_session WHERE id = 1`);
+    const row = res.rows[0];
+    if (!row || !row.access_token) return null;
+    return {
+      accessToken: row.access_token,
+      refreshToken: row.refresh_token,
+      expiresAt: Number(row.expires_at || 0),
+      userEmail: row.user_email
+    };
+  }
+  try {
+    return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function clearAuthSession() {
+  if (pool) {
+    await pool.query(`DELETE FROM auth_session WHERE id = 1`);
+    return;
+  }
+  if (fs.existsSync(AUTH_FILE)) fs.unlinkSync(AUTH_FILE);
+}
+
 module.exports = {
   initDB,
   findLastSentByPhone,
@@ -310,5 +367,8 @@ module.exports = {
   markPaymentStatus,
   getRecentHistory,
   searchLogs,
-  getDashboardStats
+  getDashboardStats,
+  saveAuthSession,
+  loadAuthSession,
+  clearAuthSession
 };
