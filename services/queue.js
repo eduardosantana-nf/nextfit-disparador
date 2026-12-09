@@ -3,7 +3,7 @@ const db = require('./database');
 const nextfit = require('./nextfit');
 const chatguru = require('./chatguru');
 
-const SLEEP_MS = 3000;
+const SLEEP_MS = 0;
 const sseClients = new Set();
 
 const state = {
@@ -347,7 +347,7 @@ async function runWorker() {
       if (cancelRequested) break;
 
       const dispatched = await dispatchItem(item, false);
-      if (dispatched && !cancelRequested) {
+      if (dispatched && !cancelRequested && SLEEP_MS > 0) {
         await sleepWithCountdown(SLEEP_MS);
       }
     }

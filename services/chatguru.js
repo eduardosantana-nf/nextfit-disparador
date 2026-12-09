@@ -106,12 +106,13 @@ async function garantirContatoNoGuru(numero, nome, userId) {
 }
 
 async function enviarComRetentativa(action, extras) {
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i <= 4; i++) {
     const res = await postChatGuru(action, extras);
     if (res.status === 200 || res.status === 201) {
       return res;
     }
-    if (res.status === 400 && res.text.includes('Chat não encontrado') && i < 3) {
+    const desc = (res.json && res.json.description) ? res.json.description : res.text;
+    if (res.status === 400 && desc.includes('Chat não encontrado') && i < 4) {
       await sleep(3000 * i);
       continue;
     }
