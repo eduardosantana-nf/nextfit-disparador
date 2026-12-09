@@ -5,7 +5,8 @@ const CHATGURU = {
   url: process.env.CHATGURU_URL || 'https://s22.chatguru.app/api/v1',
   dialogs: {
     manha: process.env.DIALOG_MANHA || '6ac7994c03a2034e081d4322',
-    tarde: process.env.DIALOG_TARDE || '6ac799a66dfeec20f21f0d55'
+    tarde: process.env.DIALOG_TARDE || '6ac799a66dfeec20f21f0d55',
+    bloqueado: process.env.DIALOG_BLOQUEADO || '6ac79daeda0cfcef9a305496'
   }
 };
 
@@ -36,6 +37,7 @@ function tratarNumeroGuru(numeroBruto) {
 }
 
 function selecionarDialogo(modo) {
+  if (modo === 'bloqueado') return { id: CHATGURU.dialogs.bloqueado, label: 'Bloqueado' };
   if (modo === 'manha') return { id: CHATGURU.dialogs.manha, label: 'Manhã' };
   if (modo === 'tarde') return { id: CHATGURU.dialogs.tarde, label: 'Tarde' };
 

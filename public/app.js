@@ -357,6 +357,11 @@ $('fileInput').addEventListener('change', e => {
   if (f) $('fileNameLabel').textContent = f.name;
 });
 
+$('filtroSelect').addEventListener('change', e => {
+  const isBloqueado = e.target.value === 'bloqueado';
+  $('dialogoSelect').disabled = isBloqueado;
+});
+
 $('uploadForm').addEventListener('submit', async e => {
   e.preventDefault();
   const file = $('fileInput').files[0];

@@ -99,15 +99,29 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
 
     if (!rows.length) return res.status(400).json({ error: 'A planilha está vazia.' });
 
+    // Ignora clientes com data preenchida em "Último Agendamento" (solicitaram cancelamento)
+    rows = rows.filter(row => {
+      const keyAgendamento = Object.keys(row).find(k => {
+        const normKey = k
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .trim().toLowerCase().replace(/\s+/g, ' ');
+        return normKey === 'ultimo agendamento' || normKey === 'ultimo_agendamento';
+      });
+      const valAgendamento = keyAgendamento ? row[keyAgendamento] : '';
+      return String(valAgendamento ?? '').trim() === '';
+    });
+
     const filtro = req.body.filtro || 'todos';
-    if (filtro === 'somente_leitura') {
+    if (filtro === 'somente_leitura' || filtro === 'bloqueado') {
       rows = rows.filter(row => {
         const keyStatus = Object.keys(row).find(k => k.trim().toLowerCase() === 'status');
         const statusBruto = keyStatus ? row[keyStatus] : '';
         const norm = String(statusBruto)
           .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
           .trim().toLowerCase();
-        return norm.includes('somente leitura');
+        return filtro === 'somente_leitura'
+          ? norm.includes('somente leitura')
+          : norm.includes('bloqueado');
       });
     }
 
@@ -127,10 +141,12 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
       return res.status(400).json({ error: 'Nenhum cliente da planilha atende aos filtros selecionados.' });
     }
 
+    const modoDialogo = filtro === 'bloqueado' ? 'bloqueado' : (req.body.modoDialogo || 'auto');
+
     const result = await queue.enqueueSheet(req.file.originalname, rows, {
       agenteId: req.body.agenteId || AGENTES[0].id,
       tag: req.body.tag || '',
-      modoDialogo: req.body.modoDialogo || 'auto',
+      modoDialogo,
       lote: req.body.lote || 0,
       operador: nextfit.getAuthStatus().userEmail
     });
