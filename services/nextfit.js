@@ -119,10 +119,11 @@ async function obterLinkPagamento(codigoCadastro) {
   }
 
   const faturas = dataListar.Content || [];
-  const faturaAberta = faturas.find(f => f.Status === 1);
+  const mesAtual = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7); // Ex: "2026-12"
+  const faturaAberta = faturas.find(f => f.Status === 1 && String(f.MesAno || '').startsWith(mesAtual));
 
   if (!faturaAberta) {
-    throw new Error(`Nenhuma fatura em aberto (Status 1) encontrada para o cadastro ${codigoCadastro}`);
+    throw new Error(`Nenhuma fatura em aberto (Status 1) no mês atual (${mesAtual}) encontrada para o cadastro ${codigoCadastro}`);
   }
 
   const resGuid = await fetch(`${BASE_URL}/CadastroFatura/GerarGuidFatura`, {
