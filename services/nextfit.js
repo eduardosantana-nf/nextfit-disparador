@@ -273,4 +273,12 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   return { pago: false, recuperado: false };
 }
 
-module.exports = { loginNextFit, logoutNextFit, getAuthStatus, obterLinkPagamento, verificarPagamento };
+module.exports = {
+  initAuth,
+  ensureFreshSession,
+  loginNextFit,
+  logoutNextFit,
+  getAuthStatus,
+  obterLinkPagamento,
+  verificarPagamento
+};
