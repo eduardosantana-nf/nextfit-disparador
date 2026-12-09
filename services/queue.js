@@ -65,6 +65,45 @@ function extrairIdCadastro(row) {
   return match ? match[1] : '';
 }
 
+function extrairDataMulta(row) {
+  const keyPrev = Object.keys(row).find(k => {
+    const normKey = k
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .trim().toLowerCase().replace(/\s+/g, ' ');
+    return normKey === 'previsao de cancelamento' || normKey === 'previsao_de_cancelamento';
+  });
+  const valor = keyPrev ? row[keyPrev] : '';
+  if (valor === null || valor === undefined || valor === '') return '';
+
+  // Data serial do Excel (ex: 46364)
+  if (typeof valor === 'number' && valor > 20000) {
+    const dt = new Date(Math.round((valor - 25569) * 86400 * 1000));
+    const [ano, mes, dia] = dt.toISOString().slice(0, 10).split('-');
+    return `${dia}/${mes}/${ano}`;
+  }
+
+  const str = String(valor).trim();
+
+  // Formato ISO: YYYY-MM-DD
+  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    return `${iso[3].padStart(2, '0')}/${iso[2].padStart(2, '0')}/${iso[1]}`;
+  }
+
+  // Formato com barra: MM/DD/YYYY (padrão da planilha) ou DD/MM/YYYY
+  const slash = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (slash) {
+    const p1 = parseInt(slash[1], 10);
+    const p2 = parseInt(slash[2], 10);
+    const ano = slash[3];
+    const mes = p1 > 12 ? p2 : p1;
+    const dia = p1 > 12 ? p1 : p2;
+    return `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`;
+  }
+
+  return str;
+}
+
 async function enqueueSheet(fileName, rows, options) {
   const sheetId = crypto.randomUUID().slice(0, 8);
   const lote = parseInt(options.lote || 0, 10); // 0 = todos
@@ -119,6 +158,7 @@ async function enqueueSheet(fileName, rows, options) {
     telefoneRaw,
     telefone,
     valor: formatarValor(row.valortotalfatura || row.valor),
+    dataMulta: extrairDataMulta(row),
     linkPagamento: null,
     status: 'preparando',
     erro: null,
@@ -266,6 +306,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       nome: item.nome,
       valorFormatado: item.valor,
       linkPagamento: item.linkPagamento,
+      dataMulta: item.dataMulta,
       modoDialogo: item.options.modoDialogo,
       userId: item.options.agenteId,
       tag: item.options.tag

@@ -122,15 +122,20 @@ async function enviarComRetentativa(action, extras) {
   }
 }
 
-async function executarFluxoNoNumero({ numero, nome, valorFormatado, linkPagamento, modoDialogo, userId, tag }) {
+async function executarFluxoNoNumero({ numero, nome, valorFormatado, linkPagamento, dataMulta, modoDialogo, userId, tag }) {
   const contato = await garantirContatoNoGuru(numero, nome, userId);
   let chatId = contato.chatId;
 
-  const resFields = await enviarComRetentativa('chat_update_custom_fields', {
+  const customFields = {
     chat_number: numero,
     field__link_pagamento_retencao: linkPagamento,
     field__Valor_da_fatura_em_aberto: valorFormatado
-  });
+  };
+  if (dataMulta) {
+    customFields.field__data_cancelamento_automatico = dataMulta;
+  }
+
+  const resFields = await enviarComRetentativa('chat_update_custom_fields', customFields);
   chatId = chatId || extrairChatId(resFields.json);
 
   if (userId) {
