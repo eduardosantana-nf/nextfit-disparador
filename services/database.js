@@ -237,8 +237,15 @@ async function getDashboardStats(period = 'all') {
         COALESCE(SUM(valor_recuperado) FILTER (WHERE recuperado = TRUE), 0)::float AS valor_total_recuperado,
         COUNT(*) FILTER (WHERE (status = 'enviado' OR status IS NULL) AND (pago IS NULL OR pago = FALSE))::int AS pendentes_verificacao,
         COALESCE(
-          AVG(EXTRACT(EPOCH FROM (data_pagamento - enviado_em)))
-          FILTER (WHERE recuperado = TRUE AND data_pagamento IS NOT NULL AND data_pagamento >= enviado_em),
+          AVG(
+            CASE
+              WHEN data_pagamento >= enviado_em
+                THEN EXTRACT(EPOCH FROM (data_pagamento - enviado_em))
+              WHEN (data_pagamento + INTERVAL '3 hours') >= enviado_em
+                THEN EXTRACT(EPOCH FROM ((data_pagamento + INTERVAL '3 hours') - enviado_em))
+              ELSE NULL
+            END
+          ) FILTER (WHERE recuperado = TRUE AND data_pagamento IS NOT NULL),
           0
         )::float AS tempo_medio_segundos
       FROM dispatch_logs

@@ -59,6 +59,9 @@ async function loadHistoryAndDashboard() {
         telefoneRaw: r.telefone,
         valor: r.valor || '0,00',
         status: r.status || 'enviado',
+        pago: Boolean(r.pago),
+        recuperado: Boolean(r.recuperado),
+        dataPagamento: r.data_pagamento || null,
         erro: r.erro,
         chatUrl: r.chat_id ? `https://s22.chatguru.app/chats#${r.chat_id}` : null,
         ultimoEnvio: r.enviado_em,
@@ -97,11 +100,13 @@ function render() {
   const all = getMergedItems();
   const cntFila = snapshot.items.filter(i => ['na_fila', 'processando', 'preparando'].includes(i.status)).length;
   const cntEnv = all.filter(i => i.status === 'enviado').length;
+  const cntPago = all.filter(i => i.status === 'enviado' && i.pago).length;
   const cntDup = all.filter(i => i.status === 'duplicado').length;
   const cntErr = all.filter(i => i.status === 'erro').length;
 
   $('cnt-na_fila').textContent = cntFila;
   $('cnt-enviado').textContent = cntEnv;
+  $('cnt-pago').textContent = cntPago;
   $('cnt-duplicado').textContent = cntDup;
   $('cnt-erro').textContent = cntErr;
 
@@ -162,11 +167,11 @@ function render() {
 }
 
 function renderTable(allItems) {
-  const items = allItems.filter(i =>
-    currentTab === 'na_fila'
-      ? ['na_fila', 'processando', 'preparando'].includes(i.status)
-      : i.status === currentTab
-  );
+  const items = allItems.filter(i => {
+    if (currentTab === 'na_fila') return ['na_fila', 'processando', 'preparando'].includes(i.status);
+    if (currentTab === 'pago') return i.status === 'enviado' && i.pago;
+    return i.status === currentTab;
+  });
 
   if (!items.length) {
     $('tableBody').innerHTML = `<tr><td colspan="5" class="empty">Nenhum contato nesta aba.</td></tr>`;
@@ -176,6 +181,9 @@ function renderTable(allItems) {
   $('tableBody').innerHTML = items.map(item => {
     let detalhe = '<span class="sub">Pronto para disparo</span>';
     let acoes = '';
+    const admUrl = (item.idCadastro && item.idCadastro !== '-')
+      ? `https://adm.nextfit.com.br/cliente/${item.idCadastro}/cliente-dashboard`
+      : null;
 
     if (item.status === 'preparando') {
       detalhe = '<span class="sub">Gerando link de pagamento...</span>';
@@ -186,20 +194,30 @@ function renderTable(allItems) {
     } else if (item.status === 'processando') {
       detalhe = '<span class="ok-text">Disparando no ChatGuru...</span>';
     } else if (item.status === 'enviado') {
-      detalhe = `<span class="ok-text">Enviado (${item.dialogLabel || 'OK'})</span>`;
-      if (item.chatUrl) acoes = `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>`;
+      const tagPago = item.pago
+        ? ` <span style="background:rgba(16,185,129,0.18);color:#10B981;padding:2px 6px;border-radius:4px;font-weight:600;margin-left:6px;">Pago ✓</span>`
+        : '';
+      detalhe = `<span class="ok-text">Enviado (${item.dialogLabel || 'OK'})</span>${tagPago}`;
+      acoes = `
+        <div class="actions-group">
+          ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
+          ${item.chatUrl ? `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>` : ''}
+        </div>`;
     } else if (item.status === 'duplicado') {
       detalhe = `<span class="dup-text">${item.erro || 'Já enviado anteriormente'}</span>`;
       acoes = `
         <div class="actions-group">
+          ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
           ${item.chatUrl ? `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>` : ''}
           ${!item.fromDb ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Reenviar mesmo assim</button>` : ''}
         </div>`;
     } else if (item.status === 'erro') {
       detalhe = `<span class="error-text">${item.erro || 'Falha no envio'}</span>`;
-      acoes = !item.fromDb
-        ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Tentar novamente</button>`
-        : '<span class="sub">Histórico</span>';
+      acoes = `
+        <div class="actions-group">
+          ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
+          ${!item.fromDb ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Tentar novamente</button>` : ''}
+        </div>`;
     }
 
     return `
