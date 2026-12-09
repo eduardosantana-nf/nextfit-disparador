@@ -32,14 +32,21 @@ async function initDB() {
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS nome_fantasia TEXT;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS valor_num NUMERIC(12,2) DEFAULT 0;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS operador VARCHAR(120);
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS pago BOOLEAN DEFAULT FALSE;
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS recuperado BOOLEAN DEFAULT FALSE;
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS data_pagamento TIMESTAMPTZ;
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS valor_recuperado NUMERIC(12,2) DEFAULT 0;
+
       UPDATE dispatch_logs
       SET valor_num = COALESCE(
         NULLIF(REPLACE(REPLACE(REGEXP_REPLACE(valor, '[^0-9,.]', '', 'g'), '.', ''), ',', '.'), '')::NUMERIC(12,2),
         0
       )
       WHERE (valor_num IS NULL OR valor_num = 0) AND valor IS NOT NULL AND valor <> '';
+
       CREATE INDEX IF NOT EXISTS idx_dispatch_telefone ON dispatch_logs (telefone);
       CREATE INDEX IF NOT EXISTS idx_dispatch_status ON dispatch_logs (status);
+      CREATE INDEX IF NOT EXISTS idx_dispatch_pago ON dispatch_logs (pago);
     `);
     console.log('[DB] Conectado ao PostgreSQL (schema atualizado).');
   } else {
@@ -63,28 +70,40 @@ function parseValorNum(valorStr) {
   return isNaN(n) ? 0 : n;
 }
 
-// Busca APENAS disparos com status = 'enviado' (erros antigos podem ser retentados)
+function isSameMonthBR(dateStr) {
+  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' });
+  return fmt.format(new Date(dateStr)) === fmt.format(new Date());
+}
+
+// Deduplicação POR MÊS ATUAL: no mês seguinte, o cliente pode ser cobrado novamente
 async function findLastSentByPhone(telefone) {
   if (pool) {
     const res = await pool.query(
       `SELECT * FROM dispatch_logs
-       WHERE telefone = $1 AND (status = 'enviado' OR status IS NULL)
+       WHERE telefone = $1
+         AND (status = 'enviado' OR status IS NULL)
+         AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
+             DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')
        ORDER BY enviado_em DESC LIMIT 1`,
       [telefone]
     );
     return res.rows[0] || null;
   }
-  const logs = readLocal().filter(l => l.telefone === telefone && (!l.status || l.status === 'enviado'));
+  const logs = readLocal().filter(
+    l => l.telefone === telefone && (!l.status || l.status === 'enviado') && isSameMonthBR(l.enviado_em)
+  );
   return logs.sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em))[0] || null;
 }
 
-// Retorna um Set com todos os telefones já enviados (para pular rapidamente na montagem de lotes)
 async function getSentPhonesSet(telefones) {
   if (!telefones || !telefones.length) return new Set();
   if (pool) {
     const res = await pool.query(
       `SELECT DISTINCT telefone FROM dispatch_logs
-       WHERE telefone = ANY($1::varchar[]) AND (status = 'enviado' OR status IS NULL)`,
+       WHERE telefone = ANY($1::varchar[])
+         AND (status = 'enviado' OR status IS NULL)
+         AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
+             DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')`,
       [telefones]
     );
     return new Set(res.rows.map(r => r.telefone));
@@ -92,7 +111,9 @@ async function getSentPhonesSet(telefones) {
   const set = new Set();
   const alvo = new Set(telefones);
   for (const l of readLocal()) {
-    if (alvo.has(l.telefone) && (!l.status || l.status === 'enviado')) set.add(l.telefone);
+    if (alvo.has(l.telefone) && (!l.status || l.status === 'enviado') && isSameMonthBR(l.enviado_em)) {
+      set.add(l.telefone);
+    }
   }
   return set;
 }
@@ -126,16 +147,41 @@ async function saveLog(entry) {
     return;
   }
   const logs = readLocal();
-  logs.push({ ...entry, status, valor_num: valorNum, enviado_em: new Date().toISOString() });
+  logs.push({ ...entry, status, valor_num: valorNum, pago: false, recuperado: false, enviado_em: new Date().toISOString() });
   writeLocal(logs);
+}
+
+// Busca APENAS disparos com sucesso que ainda NÃO foram marcados como pagos
+async function getPendingPaymentChecks() {
+  if (pool) {
+    const res = await pool.query(`
+      SELECT id, id_cadastro, nome, telefone, valor_num, enviado_em
+      FROM dispatch_logs
+      WHERE (status = 'enviado' OR status IS NULL)
+        AND (pago IS NULL OR pago = FALSE)
+        AND id_cadastro IS NOT NULL
+        AND id_cadastro <> ''
+      ORDER BY enviado_em DESC
+    `);
+    return res.rows;
+  }
+  return readLocal().filter(l => (!l.status || l.status === 'enviado') && !l.pago && l.id_cadastro);
+}
+
+async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRecuperado }) {
+  if (pool) {
+    await pool.query(
+      `UPDATE dispatch_logs
+       SET pago = $1, recuperado = $2, data_pagamento = $3, valor_recuperado = $4
+       WHERE id = $5`,
+      [pago, recuperado, dataPagamento || null, valorRecuperado || 0, id]
+    );
+  }
 }
 
 async function getRecentHistory(limit = 300) {
   if (pool) {
-    const res = await pool.query(
-      `SELECT * FROM dispatch_logs ORDER BY enviado_em DESC LIMIT $1`,
-      [limit]
-    );
+    const res = await pool.query(`SELECT * FROM dispatch_logs ORDER BY enviado_em DESC LIMIT $1`, [limit]);
     return res.rows;
   }
   return readLocal().sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em)).slice(0, limit);
@@ -170,7 +216,10 @@ async function getDashboardStats() {
         COUNT(*) FILTER (WHERE status = 'enviado' OR status IS NULL)::int AS total_enviados,
         COUNT(*) FILTER (WHERE status = 'erro')::int AS total_erros,
         COUNT(*) FILTER (WHERE status = 'duplicado')::int AS total_duplicados,
-        COALESCE(SUM(valor_num) FILTER (WHERE status = 'enviado' OR status IS NULL), 0)::float AS valor_total_cobrado
+        COALESCE(SUM(valor_num) FILTER (WHERE status = 'enviado' OR status IS NULL), 0)::float AS valor_total_cobrado,
+        COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS total_recuperados,
+        COALESCE(SUM(valor_recuperado) FILTER (WHERE recuperado = TRUE), 0)::float AS valor_total_recuperado,
+        COUNT(*) FILTER (WHERE (status = 'enviado' OR status IS NULL) AND (pago IS NULL OR pago = FALSE))::int AS pendentes_verificacao
       FROM dispatch_logs
     `);
 
@@ -179,6 +228,7 @@ async function getDashboardStats() {
         TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM') AS dia,
         DATE(enviado_em AT TIME ZONE 'America/Sao_Paulo') AS data_ord,
         COUNT(*) FILTER (WHERE status = 'enviado' OR status IS NULL)::int AS enviados,
+        COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS recuperados,
         COUNT(*) FILTER (WHERE status = 'erro')::int AS erros
       FROM dispatch_logs
       WHERE enviado_em >= NOW() - INTERVAL '14 days'
@@ -197,23 +247,11 @@ async function getDashboardStats() {
       LIMIT 6
     `);
 
-    return {
-      kpis: kpiRes.rows[0],
-      daily: dailyRes.rows,
-      topErrors: errorsRes.rows
-    };
+    return { kpis: kpiRes.rows[0], daily: dailyRes.rows, topErrors: errorsRes.rows };
   }
 
-  const logs = readLocal();
-  let total_enviados = 0, total_erros = 0, total_duplicados = 0, valor_total_cobrado = 0;
-  for (const l of logs) {
-    const st = l.status || 'enviado';
-    if (st === 'enviado') { total_enviados++; valor_total_cobrado += parseValorNum(l.valor); }
-    else if (st === 'erro') total_erros++;
-    else if (st === 'duplicado') total_duplicados++;
-  }
   return {
-    kpis: { total_enviados, total_erros, total_duplicados, valor_total_cobrado },
+    kpis: { total_enviados: 0, total_erros: 0, total_duplicados: 0, valor_total_cobrado: 0, total_recuperados: 0, valor_total_recuperado: 0, pendentes_verificacao: 0 },
     daily: [],
     topErrors: []
   };
@@ -224,6 +262,8 @@ module.exports = {
   findLastSentByPhone,
   getSentPhonesSet,
   saveLog,
+  getPendingPaymentChecks,
+  markPaymentStatus,
   getRecentHistory,
   searchLogs,
   getDashboardStats

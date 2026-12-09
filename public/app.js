@@ -203,13 +203,15 @@ function renderTable(allItems) {
 
 function renderDashboard(data) {
   const k = data.kpis || {};
-  const totalTentativas = (k.total_enviados || 0) + (k.total_erros || 0);
-  const taxa = totalTentativas > 0 ? ((k.total_enviados / totalTentativas) * 100).toFixed(1) : '0.0';
+  const enviados = k.total_enviados || 0;
+  const recuperados = k.total_recuperados || 0;
+  const taxaPag = enviados > 0 ? ((recuperados / enviados) * 100).toFixed(1) : '0.0';
 
-  $('kpiEnviados').textContent = k.total_enviados || 0;
+  $('kpiEnviados').textContent = enviados;
   $('kpiValor').textContent = (k.valor_total_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-  $('kpiTaxa').textContent = `${taxa}%`;
-  $('kpiErros').textContent = k.total_erros || 0;
+  $('kpiRecuperado').textContent = (k.valor_total_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  $('kpiTaxaPagamento').textContent = `${taxaPag}% (${recuperados})`;
+  $('syncStatusText').textContent = `${k.pendentes_verificacao || 0} disparos aguardando verificação de pagamento.`;
 
   if (dailyChartInstance) dailyChartInstance.destroy();
   dailyChartInstance = new Chart($('dailyChart'), {
@@ -218,6 +220,7 @@ function renderDashboard(data) {
       labels: (data.daily || []).map(d => d.dia),
       datasets: [
         { label: 'Enviados', data: (data.daily || []).map(d => d.enviados), backgroundColor: '#7C3AED', borderRadius: 4 },
+        { label: 'Pagos (Recuperados)', data: (data.daily || []).map(d => d.recuperados), backgroundColor: '#10B981', borderRadius: 4 },
         { label: 'Erros', data: (data.daily || []).map(d => d.erros), backgroundColor: '#EF4444', borderRadius: 4 }
       ]
     },
@@ -234,10 +237,10 @@ function renderDashboard(data) {
   statusChartInstance = new Chart($('statusChart'), {
     type: 'doughnut',
     data: {
-      labels: ['Enviados', 'Duplicados', 'Erros'],
+      labels: ['Recuperados (Pagos)', 'Enviados (Em aberto)', 'Erros'],
       datasets: [{
-        data: [k.total_enviados || 0, k.total_duplicados || 0, k.total_erros || 0],
-        backgroundColor: ['#10B981', '#F59E0B', '#EF4444'],
+        data: [recuperados, Math.max(0, enviados - recuperados), k.total_erros || 0],
+        backgroundColor: ['#10B981', '#7C3AED', '#EF4444'],
         borderWidth: 0
       }]
     },
@@ -248,6 +251,24 @@ function renderDashboard(data) {
     ? data.topErrors.map(e => `<li><span class="error-text">${e.motivo}</span><strong class="mono">${e.qtd}</strong></li>`).join('')
     : '<li class="sub">Nenhum erro registrado no banco.</li>';
 }
+
+$('btnSyncPayments').addEventListener('click', async () => {
+  const btn = $('btnSyncPayments');
+  btn.disabled = true;
+  btn.textContent = 'Verificando...';
+  try {
+    const res = await fetch('/api/dashboard/sync-payments', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao verificar pagamentos.');
+    alert(`Verificação concluída!\nVerificados: ${data.verificados}\nNovos pagos: ${data.novosPagos}\nRecuperados pós-disparo: ${data.novosRecuperados}`);
+    await loadHistoryAndDashboard();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Verificar Pagamentos';
+  }
+});
 
 window.approveSheet = async id => {
   const res = await fetch(`/api/queue/approve/${id}`, { method: 'POST' });

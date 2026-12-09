@@ -169,6 +169,11 @@
         </div>
 
         <div id="dashboardView" class="dashboard-wrap hidden">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+            <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
+            <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
+          </div>
+
           <div class="kpi-grid">
             <div class="kpi-card">
               <span>Total Enviados</span>
@@ -179,18 +184,18 @@
               <strong id="kpiValor" class="mono">R$ 0,00</strong>
             </div>
             <div class="kpi-card">
-              <span>Taxa de Sucesso</span>
-              <strong id="kpiTaxa" class="mono">0%</strong>
+              <span>Valor Recuperado</span>
+              <strong id="kpiRecuperado" class="mono" style="color:#10B981;">R$ 0,00</strong>
             </div>
             <div class="kpi-card">
-              <span>Total de Erros</span>
-              <strong id="kpiErros" class="mono">0</strong>
+              <span>Taxa de Pagamento</span>
+              <strong id="kpiTaxaPagamento" class="mono" style="color:#10B981;">0%</strong>
             </div>
           </div>
 
           <div class="charts-grid">
             <div class="chart-card">
-              <h3>Disparos nos últimos 14 dias</h3>
+              <h3>Disparos vs Recuperados (14 dias)</h3>
               <canvas id="dailyChart" height="140"></canvas>
             </div>
             <div class="chart-card">

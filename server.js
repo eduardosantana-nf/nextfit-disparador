@@ -101,8 +101,12 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
     const filtro = req.body.filtro || 'todos';
     if (filtro === 'somente_leitura') {
       rows = rows.filter(row => {
-        const statusBruto = row['Status'] ?? row['status'] ?? row['STATUS'] ?? '';
-        return String(statusBruto).trim().toLowerCase() === 'somente leitura';
+        const keyStatus = Object.keys(row).find(k => k.trim().toLowerCase() === 'status');
+        const statusBruto = keyStatus ? row[keyStatus] : '';
+        const norm = String(statusBruto)
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .trim().toLowerCase();
+        return norm.includes('somente leitura');
       });
     }
 
@@ -149,6 +153,33 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   try {
     const stats = await db.getDashboardStats();
     res.json(stats);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
+  try {
+    const pendentes = await db.getPendingPaymentChecks();
+    let verificados = 0;
+    let novosPagos = 0;
+    let novosRecuperados = 0;
+
+    for (const item of pendentes) {
+      try {
+        const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em);
+        verificados++;
+        if (result.pago) {
+          await db.markPaymentStatus(item.id, result);
+          novosPagos++;
+          if (result.recuperado) novosRecuperados++;
+        }
+      } catch (err) {
+        console.error(`[SYNC] Erro cadastro ${item.id_cadastro}:`, err.message);
+      }
+    }
+
+    res.json({ ok: true, verificados, novosPagos, novosRecuperados });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
