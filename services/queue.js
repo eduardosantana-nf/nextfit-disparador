@@ -397,7 +397,8 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       fatura_id: item.faturaId || null,
       operador: item.options.operador,
       batch_id: item.sheetId,
-      batch_nome: item.sheetName
+      batch_nome: item.sheetName,
+      tag_inadimplente_aplicada: Boolean(result.tagInadimplenteAplicada)
     });
 
     broadcast();

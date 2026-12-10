@@ -5,15 +5,24 @@ const { Pool } = require('pg');
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const LOCAL_FILE = path.join(DATA_DIR, 'logs.json');
 
-const ELAPSED_SECONDS_SQL = `
-  CASE
-    WHEN data_pagamento >= enviado_em
-      THEN EXTRACT(EPOCH FROM (data_pagamento - enviado_em))
-    WHEN (data_pagamento + INTERVAL '3 hours') >= enviado_em
-      THEN EXTRACT(EPOCH FROM ((data_pagamento + INTERVAL '3 hours') - enviado_em))
-    WHEN detectado_em >= enviado_em
-      THEN EXTRACT(EPOCH FROM (detectado_em - enviado_em))
-    ELSE 0
+const ELAPSED_DAYS_SQL = `
+  GREATEST(
+    0,
+    (
+      DATE(COALESCE(l.data_pagamento, l.detectado_em) AT TIME ZONE 'America/Sao_Paulo')
+      - DATE(l.enviado_em AT TIME ZONE 'America/Sao_Paulo')
+    )
+  )::int
+`;
+
+const TEMPLATE_NAME_SQL = `
+  CASE COALESCE(b.dialog_label, l.dialog_id, '')
+    WHEN '6ac799a66dfeec20f21f0d55' THEN 'm05_somenteleitura_13dias'
+    WHEN '6ac7a37b7906ec5665591853' THEN 'm15_bloqueado_27dias'
+    WHEN '6ac7994c03a2034e081d4322' THEN 'Legado Manhã'
+    WHEN '6ac79daeda0cfcef9a305496' THEN 'Legado Bloqueado'
+    WHEN '' THEN '—'
+    ELSE COALESCE(b.dialog_label, l.dialog_id)
   END
 `;
 
@@ -32,14 +41,13 @@ async function getCohortStats() {
           l.batch_nome,
           'Lote ' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY')
         ) AS cohort_nome,
-        COALESCE(b.dialog_label, l.dialog_id, '—') AS template_label,
+        ${TEMPLATE_NAME_SQL} AS template_label,
         COALESCE(b.filtro, '—') AS filtro,
         l.enviado_em,
-        l.status,
         l.recuperado,
         l.valor_num,
         l.valor_recuperado,
-        (${ELAPSED_SECONDS_SQL}) / 86400.0 AS dias_para_pagar
+        ${ELAPSED_DAYS_SQL} AS dias_para_pagar
       FROM dispatch_logs l
       LEFT JOIN dispatch_batches b ON b.id = l.batch_id
       WHERE l.status = 'enviado' OR l.status IS NULL
@@ -54,11 +62,11 @@ async function getCohortStats() {
       COALESCE(SUM(valor_num), 0)::float AS valor_cobrado,
       COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS total_pagos,
       COALESCE(SUM(valor_recuperado) FILTER (WHERE recuperado = TRUE), 0)::float AS valor_recuperado,
-      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar < 1)::int AS d0,
-      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 1 AND dias_para_pagar < 4)::int AS d1_3,
-      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 4 AND dias_para_pagar < 8)::int AS d4_7,
-      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 8 AND dias_para_pagar < 15)::int AS d8_14,
-      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 15 AND dias_para_pagar < 31)::int AS d15_30,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar = 0)::int AS d0,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar BETWEEN 1 AND 3)::int AS d1_3,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar BETWEEN 4 AND 7)::int AS d4_7,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar BETWEEN 8 AND 14)::int AS d8_14,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar BETWEEN 15 AND 30)::int AS d15_30,
       COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 31)::int AS d30_plus
     FROM base
     GROUP BY cohort_id
@@ -70,46 +78,54 @@ async function getCohortStats() {
 }
 
 async function getCohortBatchDetails(cohortId) {
-  if (!pool) return { dailyCurve: [], items: [] };
+  if (!pool) return { dailyCurve: [], items: [], maxElapsedDay: 0 };
 
   const itemsRes = await pool.query(
     `SELECT
-       id, id_cadastro, nome, nome_fantasia, telefone, valor, valor_num,
-       status, pago, recuperado, enviado_em, data_pagamento, valor_recuperado, chat_id,
+       l.id, l.id_cadastro, l.nome, l.nome_fantasia, l.telefone, l.valor, l.valor_num,
+       l.status, l.pago, l.recuperado, l.enviado_em, l.data_pagamento, l.valor_recuperado, l.chat_id,
        CASE
-         WHEN recuperado = TRUE THEN GREATEST(0, FLOOR((${ELAPSED_SECONDS_SQL}) / 86400.0))::int
+         WHEN l.recuperado = TRUE THEN ${ELAPSED_DAYS_SQL}
          ELSE NULL
-       END AS dia_pagamento
-     FROM dispatch_logs
-     WHERE (status = 'enviado' OR status IS NULL)
+       END AS dia_pagamento,
+       GREATEST(
+         0,
+         (DATE(NOW() AT TIME ZONE 'America/Sao_Paulo') - DATE(l.enviado_em AT TIME ZONE 'America/Sao_Paulo'))
+       )::int AS dias_desde_envio
+     FROM dispatch_logs l
+     WHERE (l.status = 'enviado' OR l.status IS NULL)
        AND COALESCE(
-         batch_id,
-         'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')
+         l.batch_id,
+         'legacy_' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(l.dialog_id, 'geral')
        ) = $1
-     ORDER BY recuperado DESC, dia_pagamento ASC NULLS LAST, enviado_em ASC`,
+     ORDER BY l.recuperado DESC, dia_pagamento ASC NULLS LAST, l.enviado_em ASC`,
     [cohortId]
   );
 
   const items = itemsRes.rows;
-  const maxDay = Math.max(
-    7,
-    ...items.map(i => (i.dia_pagamento !== null ? Math.min(30, Number(i.dia_pagamento)) : 0))
-  );
+  const maxElapsedDay = items.length
+    ? Math.min(30, Math.max(...items.map(i => Number(i.dias_desde_envio || 0))))
+    : 0;
 
   const dailyCurve = [];
-  for (let d = 0; d <= maxDay; d++) {
+  for (let d = 0; d <= maxElapsedDay; d++) {
     const pagosAteDia = items.filter(i => i.recuperado && i.dia_pagamento !== null && Number(i.dia_pagamento) <= d).length;
     const pagosNoDia = items.filter(i => i.recuperado && i.dia_pagamento !== null && Number(i.dia_pagamento) === d).length;
+    const valorNoDia = items
+      .filter(i => i.recuperado && i.dia_pagamento !== null && Number(i.dia_pagamento) === d)
+      .reduce((acc, i) => acc + Number(i.valor_recuperado || 0), 0);
+
     dailyCurve.push({
-      dia: `D${d}`,
+      dia: d === 0 ? 'D0 (Hoje/Envio)' : `D+${d}`,
       diaNum: d,
       pagosNoDia,
+      valorNoDia,
       pagosAcumulado: pagosAteDia,
       taxaAcumulada: items.length > 0 ? Number(((pagosAteDia / items.length) * 100).toFixed(1)) : 0
     });
   }
 
-  return { dailyCurve, items };
+  return { dailyCurve, items, maxElapsedDay };
 }
 
 let pool = null;
@@ -149,6 +165,9 @@ async function initDB() {
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS batch_id VARCHAR(40);
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS batch_nome TEXT;
       CREATE INDEX IF NOT EXISTS idx_dispatch_batch_id ON dispatch_logs (batch_id);
+
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS tag_inadimplente_aplicada BOOLEAN DEFAULT FALSE;
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS tag_pago_aplicada BOOLEAN DEFAULT FALSE;
 
       CREATE TABLE IF NOT EXISTS auth_session (
         id INT PRIMARY KEY DEFAULT 1,
@@ -329,8 +348,8 @@ async function saveLog(entry) {
   if (pool) {
     await pool.query(
       `INSERT INTO dispatch_logs
-        (telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador, batch_id, batch_nome)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+        (telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador, batch_id, batch_nome, tag_inadimplente_aplicada)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
       [
         entry.telefone || '',
         entry.nome || 'Cliente',
@@ -348,7 +367,8 @@ async function saveLog(entry) {
         entry.erro || null,
         entry.operador || null,
         entry.batch_id || null,
-        entry.batch_nome || null
+        entry.batch_nome || null,
+        Boolean(entry.tag_inadimplente_aplicada)
       ]
     );
     return;
@@ -401,13 +421,67 @@ async function saveDispatchBatch(batch) {
   );
 }
 
-async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRecuperado }) {
+async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRecuperado, tagPagoAplicada }) {
   if (pool) {
     await pool.query(
       `UPDATE dispatch_logs
-       SET pago = $1, recuperado = $2, data_pagamento = $3, valor_recuperado = $4, detectado_em = NOW()
-       WHERE id = $5`,
-      [pago, recuperado, dataPagamento || null, valorRecuperado || 0, id]
+       SET pago = $1,
+           recuperado = $2,
+           data_pagamento = $3,
+           valor_recuperado = $4,
+           detectado_em = NOW(),
+           tag_pago_aplicada = COALESCE($5, tag_pago_aplicada)
+       WHERE id = $6`,
+      [
+        pago,
+        recuperado,
+        dataPagamento || null,
+        valorRecuperado || 0,
+        typeof tagPagoAplicada === 'boolean' ? tagPagoAplicada : null,
+        id
+      ]
+    );
+  }
+}
+
+async function getPendingRetroactiveTagSync() {
+  if (!pool) return [];
+  const res = await pool.query(`
+    SELECT
+      telefone,
+      MAX(nome) AS nome,
+      BOOL_OR(COALESCE(pago, FALSE)) AS ja_pagou,
+      BOOL_AND(COALESCE(tag_pago_aplicada, FALSE)) AS tag_pago_ok,
+      BOOL_AND(COALESCE(tag_inadimplente_aplicada, FALSE)) AS tag_inad_ok
+    FROM dispatch_logs
+    WHERE (status = 'enviado' OR status IS NULL)
+      AND telefone IS NOT NULL
+      AND telefone <> ''
+    GROUP BY telefone
+    HAVING
+      (BOOL_OR(COALESCE(pago, FALSE)) = TRUE AND BOOL_AND(COALESCE(tag_pago_aplicada, FALSE)) = FALSE)
+      OR
+      (BOOL_OR(COALESCE(pago, FALSE)) = FALSE AND BOOL_AND(COALESCE(tag_inadimplente_aplicada, FALSE)) = FALSE)
+    ORDER BY MAX(enviado_em) DESC
+  `);
+  return res.rows;
+}
+
+async function markRetroactiveTagApplied(telefone, tipo) {
+  if (!pool) return;
+  if (tipo === 'pago') {
+    await pool.query(
+      `UPDATE dispatch_logs
+       SET tag_pago_aplicada = TRUE
+       WHERE telefone = $1 AND (status = 'enviado' OR status IS NULL)`,
+      [telefone]
+    );
+  } else {
+    await pool.query(
+      `UPDATE dispatch_logs
+       SET tag_inadimplente_aplicada = TRUE
+       WHERE telefone = $1 AND (status = 'enviado' OR status IS NULL)`,
+      [telefone]
     );
   }
 }
@@ -635,5 +709,7 @@ module.exports = {
   getCohortStats,
   getCohortBatchDetails,
   saveDispatchBatch,
-  getSentKeysSet
+  getSentKeysSet,
+  getPendingRetroactiveTagSync,
+  markRetroactiveTagApplied
 };

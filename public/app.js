@@ -28,6 +28,17 @@ async function loadCohortData() {
     const data = await res.json();
     cohortListCache = data.cohorts || [];
 
+    const totalLotes = cohortListCache.length;
+    const totalDisp = cohortListCache.reduce((s, c) => s + Number(c.disparados || 0), 0);
+    const totalPagos = cohortListCache.reduce((s, c) => s + Number(c.total_pagos || 0), 0);
+    const totalVal = cohortListCache.reduce((s, c) => s + Number(c.valor_recuperado || 0), 0);
+    const pctGeral = totalDisp > 0 ? ((totalPagos / totalDisp) * 100).toFixed(1) : '0.0';
+
+    $('cohortKpiLotes').textContent = totalLotes;
+    $('cohortKpiDisparados').textContent = totalDisp;
+    $('cohortKpiPagos').textContent = `${totalPagos} (${pctGeral}%)`;
+    $('cohortKpiValor').textContent = totalVal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
     if (!cohortListCache.length) {
       $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote disparado registrado ainda.</td></tr>`;
       $('cohortDetailCard').classList.add('hidden');
@@ -39,15 +50,15 @@ async function loadCohortData() {
       const pagos = c.total_pagos || 0;
       const pctTotal = disp > 0 ? ((pagos / disp) * 100).toFixed(1) : '0.0';
       const dataFmt = c.iniciado_em ? new Date(c.iniciado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
-      const activeStyle = c.cohort_id === selectedCohortId ? 'background:rgba(124,58,237,0.16);' : '';
+      const activeStyle = c.cohort_id === selectedCohortId ? 'background:rgba(124,58,237,0.18);' : '';
 
       return `
         <tr style="cursor:pointer; ${activeStyle}" onclick="openCohortDetail('${c.cohort_id}')">
           <td>
             <strong>${escapeHtml(c.cohort_nome)}</strong>
-            <div class="sub">${dataFmt} • Filtro: ${escapeHtml(c.filtro)}</div>
+            <div class="sub">${dataFmt}${c.filtro && c.filtro !== '—' ? ` • ${escapeHtml(c.filtro)}` : ''}</div>
           </td>
-          <td class="mono" style="font-size:11px;">${escapeHtml(c.template_label)}</td>
+          <td style="font-size:12px; color:#DDD6FE;">${escapeHtml(c.template_label)}</td>
           <td class="mono"><strong>${disp}</strong></td>
           <td class="mono">${cohortCellHtml(c.d0, disp)}</td>
           <td class="mono">${cohortCellHtml(c.d1_3, disp)}</td>
@@ -76,36 +87,85 @@ window.openCohortDetail = async cohortId => {
   const detail = await res.json();
 
   $('cohortDetailCard').classList.remove('hidden');
-  $('cohortDetailTitle').textContent = meta ? meta.cohort_nome : `Lote ${cohortId}`;
+  $('cohortDetailTitle').textContent = meta
+    ? `${meta.cohort_nome} — ${meta.template_label}`
+    : `Lote ${cohortId}`;
+
+  const diasDecorridosTxt = detail.maxElapsedDay === 0
+    ? 'Disparado hoje (acompanhando D0)'
+    : `Acompanhamento real de D0 até D+${detail.maxElapsedDay}`;
+
   $('cohortDetailSub').textContent = meta
-    ? `${meta.total_pagos} pagos de ${meta.disparados} disparados • Cobrado: ${(meta.valor_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} • Recuperado: ${(meta.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
-    : '';
+    ? `${diasDecorridosTxt} • ${meta.total_pagos} pagos de ${meta.disparados} disparados • Cobrado: ${(meta.valor_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} • Recuperado: ${(meta.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
+    : diasDecorridosTxt;
+
+  const curve = detail.dailyCurve || [];
+  const maxPct = Math.max(10, ...curve.map(d => d.taxaAcumulada));
+  const maxQtd = Math.max(5, ...curve.map(d => d.pagosNoDia));
 
   if (cohortChartInstance) cohortChartInstance.destroy();
   cohortChartInstance = new Chart($('cohortCurveChart'), {
-    type: 'line',
     data: {
-      labels: (detail.dailyCurve || []).map(d => d.dia),
+      labels: curve.map(d => d.dia),
       datasets: [
         {
-          label: '% Recuperação Acumulada',
-          data: (detail.dailyCurve || []).map(d => d.taxaAcumulada),
+          type: 'bar',
+          label: 'Pagos no dia (clientes)',
+          data: curve.map(d => d.pagosNoDia),
+          backgroundColor: 'rgba(16, 185, 129, 0.55)',
           borderColor: '#10B981',
-          backgroundColor: 'rgba(16, 185, 129, 0.15)',
+          borderWidth: 1,
+          borderRadius: 5,
+          yAxisID: 'yQtd'
+        },
+        {
+          type: 'line',
+          label: '% Recuperação Acumulada',
+          data: curve.map(d => d.taxaAcumulada),
+          borderColor: '#A78BFA',
+          backgroundColor: 'rgba(167, 139, 250, 0.14)',
+          borderWidth: 2.5,
+          pointRadius: 4,
           fill: true,
-          tension: 0.25
+          tension: 0.2,
+          yAxisID: 'yPct'
         }
       ]
     },
     options: {
-      plugins: { legend: { labels: { color: '#9CA3AF' } } },
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#D1D5DB' } },
+        tooltip: {
+          callbacks: {
+            afterBody: ctx => {
+              const idx = ctx[0]?.dataIndex ?? 0;
+              const row = curve[idx];
+              if (!row) return '';
+              return `Acumulado: ${row.pagosAcumulado} clientes (${row.taxaAcumulada}%)`;
+            }
+          }
+        }
+      },
       scales: {
         x: { ticks: { color: '#9CA3AF' }, grid: { color: '#1F1F2E' } },
-        y: {
-          min: 0,
-          max: 100,
-          ticks: { color: '#9CA3AF', callback: v => `${v}%` },
-          grid: { color: '#1F1F2E' }
+        yQtd: {
+          type: 'linear',
+          position: 'left',
+          beginAtZero: true,
+          suggestedMax: Math.ceil(maxQtd * 1.2),
+          ticks: { color: '#10B981', precision: 0 },
+          grid: { color: '#1F1F2E' },
+          title: { display: true, text: 'Clientes pagos/dia', color: '#10B981', font: { size: 11 } }
+        },
+        yPct: {
+          type: 'linear',
+          position: 'right',
+          beginAtZero: true,
+          suggestedMax: Math.min(100, Math.ceil(maxPct * 1.25)),
+          ticks: { color: '#A78BFA', callback: v => `${v}%` },
+          grid: { drawOnChartArea: false },
+          title: { display: true, text: '% Acumulado', color: '#A78BFA', font: { size: 11 } }
         }
       }
     }
@@ -132,6 +192,32 @@ window.openCohortDetail = async cohortId => {
       </tr>`;
   }).join('');
 };
+
+$('btnSyncTagsRetroactive').addEventListener('click', async () => {
+  if (!confirm('Deseja aplicar as tags invisíveis no ChatGuru para todos os contatos já disparados anteriormente (Pagos e Inadimplentes)?')) {
+    return;
+  }
+  const btn = $('btnSyncTagsRetroactive');
+  btn.disabled = true;
+  btn.textContent = 'Sincronizando tags...';
+  try {
+    const res = await fetch('/api/chatguru/sync-tags-retroactive', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao sincronizar tags.');
+    alert(
+      `Sincronização de tags concluída!\n` +
+      `Total processado: ${data.total}\n` +
+      `Tag Pago aplicada: ${data.pagosAtualizados}\n` +
+      `Tag Inadimplente aplicada: ${data.inadimplentesAtualizados}` +
+      (data.erros ? `\nErros: ${data.erros} (${data.primeiroErro})` : '')
+    );
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Atualizar Tags (Histórico)';
+  }
+});
 
 $('btnRefreshCohort').addEventListener('click', () => loadCohortData());
 
@@ -667,28 +753,82 @@ $('filtroSelect').addEventListener('change', e => {
   }
 });
 
+let loadSourceMode = 'powerbi'; // 'powerbi' | 'file'
+
+document.querySelectorAll('.source-tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.source-tab').forEach(b => {
+      b.classList.remove('active');
+      b.style.background = 'transparent';
+      b.style.color = 'var(--text-muted)';
+      b.style.borderColor = 'transparent';
+    });
+    btn.classList.add('active');
+    btn.style.background = 'var(--purple-deep)';
+    btn.style.color = 'var(--lilac-text)';
+    btn.style.borderColor = 'var(--purple-main)';
+
+    loadSourceMode = btn.dataset.source;
+    const isFile = loadSourceMode === 'file';
+    $('dropzone').classList.toggle('hidden', !isFile);
+    $('btnSubmitLoad').textContent = isFile ? 'Carregar Planilha e Gerar Links' : 'Puxar do Power BI';
+  });
+});
+
 $('uploadForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const file = $('fileInput').files[0];
-  if (!file) return alert('Selecione uma planilha CSV ou XLSX.');
+  const btn = $('btnSubmitLoad');
+  btn.disabled = true;
 
-  const fd = new FormData();
-  fd.append('file', file);
-  fd.append('agenteId', $('agenteSelect').value);
-  fd.append('tag', $('tagInput').value);
-  fd.append('modoDialogo', $('dialogoSelect').value);
-  fd.append('filtro', $('filtroSelect').value);
-  fd.append('dataCancelamentoInicio', $('dataCancelamentoInicio').value || '');
-  fd.append('dataCancelamentoFim', $('dataCancelamentoFim').value || '');
-  fd.append('lote', $('loteInput').value || 0);
-  fd.append('dialogId', $('dialogoSelect').value);
+  try {
+    if (loadSourceMode === 'powerbi') {
+      btn.textContent = 'Consultando Power BI...';
+      const res = await fetch('/api/powerbi/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filtro: $('filtroSelect').value,
+          dataCancelamentoInicio: $('dataCancelamentoInicio').value || '',
+          dataCancelamentoFim: $('dataCancelamentoFim').value || '',
+          agenteId: $('agenteSelect').value,
+          modoDialogo: $('dialogoSelect').value,
+          dialogId: $('dialogoSelect').value,
+          tag: $('tagInput').value,
+          lote: $('loteInput').value || 0
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao puxar dados do Power BI');
+      alert(`Power BI sincronizado: ${data.total} clientes enviados para preparação (de ${data.totalLidoBI} lidos no BI).`);
+    } else {
+      const file = $('fileInput').files[0];
+      if (!file) throw new Error('Selecione uma planilha CSV ou XLSX antes de carregar.');
 
-  const res = await fetch('/api/upload', { method: 'POST', body: fd });
-  const data = await res.json();
-  if (!res.ok) return alert(data.error || 'Erro ao enviar planilha.');
+      btn.textContent = 'Carregando planilha...';
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('agenteId', $('agenteSelect').value);
+      fd.append('tag', $('tagInput').value);
+      fd.append('modoDialogo', $('dialogoSelect').value);
+      fd.append('dialogId', $('dialogoSelect').value);
+      fd.append('filtro', $('filtroSelect').value);
+      fd.append('dataCancelamentoInicio', $('dataCancelamentoInicio').value || '');
+      fd.append('dataCancelamentoFim', $('dataCancelamentoFim').value || '');
+      fd.append('lote', $('loteInput').value || 0);
 
-  $('fileInput').value = '';
-  $('fileNameLabel').textContent = 'Selecionar CSV ou XLSX';
+      const res = await fetch('/api/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao enviar planilha.');
+
+      $('fileInput').value = '';
+      $('fileNameLabel').textContent = 'Selecionar CSV ou XLSX';
+    }
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = loadSourceMode === 'file' ? 'Carregar Planilha e Gerar Links' : 'Puxar do Power BI';
+  }
 });
 
 $('btnPause').addEventListener('click', () => {
@@ -818,37 +958,6 @@ $('pbiPill').addEventListener('click', async () => {
       await refreshPbiStatus();
     }
   }, 3000);
-});
-
-$('btnPuxarBi').addEventListener('click', async () => {
-  const btn = $('btnPuxarBi');
-  btn.disabled = true;
-  btn.textContent = 'Consultando Power BI...';
-
-  try {
-    const res = await fetch('/api/powerbi/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        filtro: $('filtroSelect').value,
-        dataCancelamentoInicio: $('dataCancelamentoInicio').value || '',
-        dataCancelamentoFim: $('dataCancelamentoFim').value || '',
-        agenteId: $('agenteSelect').value,
-        modoDialogo: $('dialogoSelect').value,
-        dialogId: $('dialogoSelect').value,
-        tag: $('tagInput').value,
-        lote: $('loteInput').value || 0
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Erro ao puxar dados do Power BI');
-    alert(`Power BI sincronizado: ${data.total} clientes enviados para preparação (de ${data.totalLidoBI} lidos no BI).`);
-  } catch (err) {
-    alert(err.message);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Puxar do Power BI';
-  }
 });
 
 document.addEventListener('click', e => {

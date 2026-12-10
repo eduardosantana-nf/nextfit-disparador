@@ -71,35 +71,35 @@
     <main class="layout">
       <aside class="sidebar">
         <section class="panel">
-          <h2>Nova Planilha</h2>
-          <form id="uploadForm">
-            <button type="button" class="btn btn-primary" id="btnPuxarBi" style="margin-bottom:4px;">
-              Puxar do Power BI
+          <div class="panel-header" style="margin-bottom:12px;">
+            <h2>Carregar Clientes</h2>
+          </div>
+
+          <div class="source-switch" style="display:grid; grid-template-columns:1fr 1fr; gap:6px; background:var(--bg-base); padding:4px; border-radius:9px; border:1px solid var(--border); margin-bottom:14px;">
+            <button type="button" class="source-tab active" data-source="powerbi" style="padding:8px 10px; border-radius:6px; font-size:12px; font-weight:600; background:var(--purple-deep); color:var(--lilac-text); border:1px solid var(--purple-main);">
+              Power BI
             </button>
-            <div id="pbiDeviceBox" class="hidden" style="background:rgba(139,92,246,0.12); border:1px solid rgba(139,92,246,0.35); border-radius:10px; padding:12px; font-size:12px; line-height:1.5;">
-              <div style="font-weight:600; color:#e9d5ff; margin-bottom:4px;">Autorizar Power BI</div>
-              <div>1. Acesse: <a id="pbiVerifyLink" href="https://microsoft.com/devicelogin" target="_blank" style="color:#c084fc; text-decoration:underline;">microsoft.com/devicelogin</a></div>
-              <div>2. Digite o código: <strong id="pbiUserCode" style="font-size:15px; letter-spacing:1px; color:#fff; user-select:all;"></strong></div>
-              <div style="color:var(--muted); margin-top:4px;">Aguardando confirmação na Microsoft...</div>
-            </div>
-            <label class="dropzone" id="dropzone">
+            <button type="button" class="source-tab" data-source="file" style="padding:8px 10px; border-radius:6px; font-size:12px; font-weight:600; background:transparent; color:var(--text-muted); border:1px solid transparent;">
+              Planilha CSV/XLSX
+            </button>
+          </div>
+
+          <div id="pbiDeviceBox" class="hidden" style="background:rgba(139,92,246,0.12); border:1px solid rgba(139,92,246,0.35); border-radius:10px; padding:12px; font-size:12px; line-height:1.5; margin-bottom:14px;">
+            <div style="font-weight:600; color:#e9d5ff; margin-bottom:4px;">Autorizar Power BI</div>
+            <div>1. Acesse: <a id="pbiVerifyLink" href="https://microsoft.com/devicelogin" target="_blank" style="color:#c084fc; text-decoration:underline;">microsoft.com/devicelogin</a></div>
+            <div>2. Digite o código: <strong id="pbiUserCode" style="font-size:15px; letter-spacing:1px; color:#fff; user-select:all;"></strong></div>
+            <div style="color:var(--text-muted); margin-top:4px;">Aguardando confirmação na Microsoft...</div>
+          </div>
+
+          <form id="uploadForm">
+            <label class="dropzone hidden" id="dropzone">
               <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" hidden />
               <strong id="fileNameLabel">Selecionar CSV ou XLSX</strong>
-              <span>Gera os links primeiro para você aprovar</span>
+              <span>Clique para escolher o arquivo do computador</span>
             </label>
 
             <div class="field">
-              <label>Agente Responsável</label>
-              <select id="agenteSelect"></select>
-            </div>
-
-            <div class="field">
-              <label>Tag no ChatGuru (opcional)</label>
-              <input type="text" id="tagInput" placeholder="Ex: retencao-inadimplencia" />
-            </div>
-
-            <div class="field">
-              <label>Filtro de Clientes (Status)</label>
+              <label>1. Filtro de Status</label>
               <select id="filtroSelect">
                 <option value="somente_leitura">Somente Leitura</option>
                 <option value="bloqueado">Bloqueado</option>
@@ -108,24 +108,35 @@
             </div>
 
             <div class="field">
-              <label>Template / Diálogo ChatGuru</label>
+              <label>2. Template / Diálogo ChatGuru</label>
               <select id="dialogoSelect"></select>
             </div>
 
             <div class="field">
-              <label>Previsão de Cancelamento (De / Até)</label>
+              <label>3. Previsão de Cancelamento (De / Até)</label>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
                 <input type="date" id="dataCancelamentoInicio" title="Data inicial" style="width:100%; min-width:0; padding:8px 6px; font-size:12px;" />
                 <input type="date" id="dataCancelamentoFim" title="Data final" style="width:100%; min-width:0; padding:8px 6px; font-size:12px;" />
               </div>
             </div>
 
-            <div class="field">
-              <label>Tamanho do Lote (0 = Todos)</label>
-              <input type="number" id="loteInput" min="0" placeholder="0 = Enviar todos" value="0" class="mono" />
+            <div style="display:grid; grid-template-columns:1.3fr 0.7fr; gap:8px; margin-bottom:12px;">
+              <div class="field" style="margin-bottom:0;">
+                <label>Agente</label>
+                <select id="agenteSelect"></select>
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label>Lote (0 = Todos)</label>
+                <input type="number" id="loteInput" min="0" value="0" class="mono" />
+              </div>
             </div>
 
-            <button type="submit" class="btn-primary" id="btnEnqueue">Carregar e Gerar Links</button>
+            <div class="field">
+              <label>Tag no ChatGuru (opcional)</label>
+              <input type="text" id="tagInput" placeholder="Ex: retencao-inadimplencia" />
+            </div>
+
+            <button type="submit" class="btn-primary" id="btnSubmitLoad">Puxar do Power BI</button>
           </form>
         </section>
 
@@ -234,6 +245,11 @@
               <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
               <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
             </div>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
+              <button id="btnSyncTagsRetroactive" class="btn-secondary" style="padding:8px 12px;">Atualizar Tags (Histórico)</button>
+              <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
+            </div>
           </div>
 
           <div id="syncProgressBox" class="sync-progress hidden">
@@ -289,25 +305,44 @@
         <div id="cohortView" class="dashboard-wrap hidden">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
             <div>
-              <h2 style="font-size:15px; color:var(--lilac-text);">Análise de Cohort por Lote de Disparos</h2>
-              <div class="sub">Acompanhe a velocidade de recuperação (D0 até D30+) de cada lote disparado. Clique em um lote para ver os clientes.</div>
+              <h2 style="font-size:15px; color:var(--lilac-text);">Evolução de Pagamentos por Lote (Cohort)</h2>
+              <div class="sub">Clique em qualquer lote abaixo para ver a curva diária real e a lista de clientes pagos/em aberto.</div>
             </div>
             <button id="btnRefreshCohort" class="btn-secondary" style="padding:8px 14px;">Atualizar Cohort</button>
+          </div>
+
+          <div class="kpi-grid" style="grid-template-columns:repeat(4, 1fr); margin-bottom:16px;">
+            <div class="kpi-card">
+              <span>Lotes Disparados</span>
+              <strong id="cohortKpiLotes" class="mono">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Clientes Disparados</span>
+              <strong id="cohortKpiDisparados" class="mono">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Total Recuperado (Qtd)</span>
+              <strong id="cohortKpiPagos" class="mono" style="color:#10B981;">0 (0%)</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Receita Recuperada</span>
+              <strong id="cohortKpiValor" class="mono" style="color:#10B981;">R$ 0,00</strong>
+            </div>
           </div>
 
           <div class="table-wrap" style="border:1px solid var(--border); border-radius:10px; margin-bottom:18px;">
             <table>
               <thead>
                 <tr>
-                  <th>Lote / Disparo</th>
+                  <th>Lote / Data</th>
                   <th>Template</th>
-                  <th>Disparados</th>
-                  <th title="Pagos no mesmo dia">D0</th>
-                  <th title="1 a 3 dias após disparo">D1–D3</th>
-                  <th title="4 a 7 dias (Semana 1)">Sem 1 (D4–7)</th>
-                  <th title="8 a 14 dias (Semana 2)">Sem 2 (D8–14)</th>
-                  <th title="15 a 30 dias (Semanas 3-4)">Sem 3–4 (D15–30)</th>
-                  <th>Total Pago</th>
+                  <th>Enviados</th>
+                  <th title="Pagos no mesmo dia do disparo">D0</th>
+                  <th title="1 a 3 dias após o disparo">D1–D3</th>
+                  <th title="4 a 7 dias após o disparo">Sem 1 (D4–7)</th>
+                  <th title="8 a 14 dias após o disparo">Sem 2 (D8–14)</th>
+                  <th title="15 a 30 dias após o disparo">Sem 3–4 (D15–30)</th>
+                  <th>Conversão</th>
                   <th>Recuperado</th>
                 </tr>
               </thead>
@@ -327,7 +362,7 @@
             </div>
 
             <div style="margin-bottom:16px;">
-              <canvas id="cohortCurveChart" height="95"></canvas>
+              <canvas id="cohortCurveChart" height="90"></canvas>
             </div>
 
             <div class="table-wrap" style="border:1px solid var(--border); border-radius:8px; max-height:360px; overflow-y:auto;">
@@ -338,7 +373,7 @@
                     <th>Telefone</th>
                     <th>Valor</th>
                     <th>Status Pagamento</th>
-                    <th>Tempo p/ Pagar</th>
+                    <th>Quando Pagou</th>
                   </tr>
                 </thead>
                 <tbody id="cohortClientsBody"></tbody>

@@ -5,6 +5,11 @@ const CHATGURU = {
   url: process.env.CHATGURU_URL || 'https://s22.chatguru.app/api/v1',
 };
 
+const TAG_DIALOGS = {
+  inadimplente: process.env.DIALOG_TAG_INADIMPLENTE || '6b1af248d408ff8e6893cce1',
+  pago: process.env.DIALOG_TAG_PAGO || '6b1aefe55b9f1bf01eda5c55'
+};
+
 const DIALOG_CATALOG = [
   {
     id: '6ac799a66dfeec20f21f0d55',
@@ -150,7 +155,7 @@ async function enviarComRetentativa(action, extras) {
   }
 }
 
-async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, dialogId, modoDialogo, userId, tag }) {
+async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, dialogId, modoDialogo, userId }) {
   const contato = await garantirContatoNoGuru(numero, nome, userId);
   let chatId = contato.chatId;
 
@@ -176,13 +181,6 @@ async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta,
     }).catch(() => {});
   }
 
-  if (tag && tag.trim()) {
-    await postChatGuru('chat_add_tag', {
-      chat_number: numero,
-      tag_name: tag.trim()
-    }).catch(() => {});
-  }
-
   const dialogo = selecionarDialogo(dialogId || modoDialogo);
   const resDialog = await enviarComRetentativa('dialog_execute', {
     chat_number: numero,
@@ -190,12 +188,57 @@ async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta,
   });
   chatId = chatId || extrairChatId(resDialog.json);
 
+  // Dispara diálogo invisível de tag inadimplente (Somente Leitura / Bloqueado)
+  let tagInadimplenteAplicada = false;
+  try {
+    await enviarComRetentativa('dialog_execute', {
+      chat_number: numero,
+      dialog_id: TAG_DIALOGS.inadimplente
+    });
+    tagInadimplenteAplicada = true;
+  } catch (tagErr) {
+    console.warn(`[CHATGURU] Aviso ao aplicar tag inadimplente em ${numero}:`, tagErr.message);
+  }
+
   return {
     chatId,
     chatUrl: chatId ? `https://s22.chatguru.app/chats#${chatId}` : null,
     dialogId: dialogo.id,
-    dialogLabel: dialogo.label
+    dialogLabel: dialogo.label,
+    tagInadimplenteAplicada
   };
+}
+
+async function executarDialogoTag(numeroBruto, dialogId) {
+  const numero = tratarNumeroGuru(numeroBruto);
+  if (!numero) throw new Error(`Número inválido para aplicar tag: "${numeroBruto}"`);
+
+  try {
+    await enviarComRetentativa('dialog_execute', {
+      chat_number: numero,
+      dialog_id: dialogId
+    });
+    return true;
+  } catch (err) {
+    const isNotFound = err.message && (err.message.includes('Chat não encontrado') || err.message.includes('n\\u00e3o encontrado'));
+    const numeroAlt = alternarNonoDigito(numero);
+    if (isNotFound && numeroAlt) {
+      await enviarComRetentativa('dialog_execute', {
+        chat_number: numeroAlt,
+        dialog_id: dialogId
+      });
+      return true;
+    }
+    throw err;
+  }
+}
+
+async function aplicarTagInadimplente(numeroBruto) {
+  return executarDialogoTag(numeroBruto, TAG_DIALOGS.inadimplente);
+}
+
+async function aplicarTagPago(numeroBruto) {
+  return executarDialogoTag(numeroBruto, TAG_DIALOGS.pago);
 }
 
 async function dispararContato(params) {
@@ -234,7 +277,10 @@ function alternarNonoDigito(numero) {
 
 module.exports = {
   DIALOG_CATALOG,
+  TAG_DIALOGS,
   tratarNumeroGuru,
   selecionarDialogo,
-  dispararContato
+  dispararContato,
+  aplicarTagInadimplente,
+  aplicarTagPago
 };

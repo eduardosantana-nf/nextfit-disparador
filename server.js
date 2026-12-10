@@ -327,7 +327,14 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
         const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em, item.fatura_id);
         verificados++;
         if (result.pago) {
-          await db.markPaymentStatus(item.id, result);
+          let tagPagoAplicada = false;
+          try {
+            await chatguru.aplicarTagPago(item.telefone);
+            tagPagoAplicada = true;
+          } catch (tagErr) {
+            console.warn(`[SYNC] Aviso ao aplicar tag pago em ${item.telefone}:`, tagErr.message);
+          }
+          await db.markPaymentStatus(item.id, { ...result, tagPagoAplicada });
           novosPagos++;
           if (result.recuperado) novosRecuperados++;
         }
@@ -349,6 +356,70 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
     res.status(500).json({ error: err.message });
   } finally {
     isSyncingPayments = false;
+  }
+});
+
+let isSyncingTags = false;
+
+app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) => {
+  if (isSyncingTags) {
+    return res.status(409).json({ error: 'Já existe uma sincronização de tags em andamento.' });
+  }
+
+  isSyncingTags = true;
+  try {
+    const pendentes = await db.getPendingRetroactiveTagSync();
+    const total = pendentes.length;
+    let pagosAtualizados = 0;
+    let inadimplentesAtualizados = 0;
+    let erros = 0;
+    let primeiroErro = null;
+
+    queue.broadcast('sync_progress', { running: true, current: 0, total, percent: 0, novosRecuperados: 0 });
+
+    for (let i = 0; i < total; i++) {
+      const item = pendentes[i];
+      try {
+        if (item.ja_pagou) {
+          await chatguru.aplicarTagPago(item.telefone);
+          await db.markRetroactiveTagApplied(item.telefone, 'pago');
+          pagosAtualizados++;
+        } else {
+          await chatguru.aplicarTagInadimplente(item.telefone);
+          await db.markRetroactiveTagApplied(item.telefone, 'inadimplente');
+          inadimplentesAtualizados++;
+        }
+      } catch (err) {
+        erros++;
+        if (!primeiroErro) primeiroErro = err.message;
+        console.error(`[TAGS] Erro telefone ${item.telefone}:`, err.message);
+      }
+
+      const current = i + 1;
+      const percent = total > 0 ? Math.round((current / total) * 100) : 100;
+      queue.broadcast('sync_progress', {
+        running: true,
+        current,
+        total,
+        percent,
+        novosRecuperados: pagosAtualizados + inadimplentesAtualizados
+      });
+    }
+
+    queue.broadcast('sync_progress', {
+      running: false,
+      current: total,
+      total,
+      percent: 100,
+      novosRecuperados: pagosAtualizados + inadimplentesAtualizados
+    });
+
+    res.json({ ok: true, total, pagosAtualizados, inadimplentesAtualizados, erros, primeiroErro });
+  } catch (err) {
+    queue.broadcast('sync_progress', { running: false, current: 0, total: 0, percent: 0 });
+    res.status(500).json({ error: err.message });
+  } finally {
+    isSyncingTags = false;
   }
 });
 
