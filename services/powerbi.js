@@ -13,7 +13,7 @@ const PBI_CONFIG = {
   scope: 'https://analysis.windows.net/powerbi/api/.default offline_access',
   reportId: process.env.POWERBI_REPORT_ID || '1b0d9151-c6a9-4187-aa43-af63fc9955f5',
   datasetId: process.env.POWERBI_DATASET_ID || 'b24c679f-9f80-4e0c-83c3-740b143a1491',
-  visualId: process.env.POWERBI_VISUAL_ID || 'cd8db8dc22a9b008723c',
+  visualId: process.env.POWERBI_VISUAL_ID || '4a9ecbeb8ea038ee3356',
   modelId: Number(process.env.POWERBI_MODEL_ID || 5485333),
   wabiBaseUrl: process.env.POWERBI_WABI_URL || 'https://wabi-brazil-south-b-primary-redirect.analysis.windows.net',
   qesQueryUrl: process.env.POWERBI_QES_URL || 'https://pbipbras1-brazilsouth.pbidedicated.windows.net/webapi/capacities/35002011-1757-4452-BD1D-4720F6123619/workloads/QES/QueryExecutionService/automatic/public/query'
@@ -221,6 +221,7 @@ async function logoutPowerBi() {
     refreshToken: null,
     expiresAt: 0,
     userEmail: null,
+    clientId: PBI_CONFIG.clientId,
     pendingDeviceCode: null
   };
   await db.clearNamedAuthSession('powerbi_session');
@@ -247,29 +248,7 @@ function encontrarMwcToken(obj) {
   return null;
 }
 
-function montarPayloadConsulta(filtroStatus) {
-  const whereConditions = [
-    {
-      Condition: {
-        In: {
-          Expressions: [{ Column: { Expression: { SourceRef: { Source: 'e' } }, Property: 'squads' } }],
-          Values: [[{ Literal: { Value: "'Retenção'" } }]]
-        }
-      }
-    }
-  ];
-
-  if (filtroStatus === 'somente_leitura') {
-    whereConditions.unshift({
-      Condition: {
-        In: {
-          Expressions: [{ Column: { Expression: { SourceRef: { Source: 'e' } }, Property: 'etapas' } }],
-          Values: [[{ Literal: { Value: "'SOMENTE LEITURA'" } }]]
-        }
-      }
-    });
-  }
-
+function montarPayloadConsulta() {
   return {
     version: '1.0.0',
     queries: [
@@ -281,51 +260,65 @@ function montarPayloadConsulta(filtroStatus) {
                 Query: {
                   Version: 2,
                   From: [
-                    { Name: 'v', Entity: 'CSM', Type: 0 },
-                    { Name: 'v1', Entity: 'CLIENTES', Type: 0 },
-                    { Name: 'h', Entity: 'HISTORICO', Type: 0 },
-                    { Name: 'o', Entity: 'OPERACAO_ETAPAS', Type: 0 },
-                    { Name: 'o1', Entity: 'OPERACAO_APOIO', Type: 0 },
-                    { Name: 'e', Entity: 'ETAPAS', Type: 0 }
+                    { Name: 'c', Entity: 'CLIENTES', Type: 0 },
+                    { Name: 'c1', Entity: 'CSM', Type: 0 },
+                    { Name: 'h1', Entity: 'HISTORICO', Type: 0 },
+                    { Name: 'c2', Entity: 'CLASSIFICAÇÃO', Type: 0 },
+                    { Name: 'c3', Entity: 'CALENDARIO', Type: 0 }
                   ],
                   Select: [
-                    { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'Dias Sem Acesso' }, Name: 'Sum(v_clientes.Dias Sem Acesso)', NativeReferenceName: 'Dias Sem Acesso' },
-                    { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'qtde_alunos_ativos' }, Name: 'Sum(v_clientes.qtde_alunos_ativos)', NativeReferenceName: 'Qtde. de Alunos Ativos' },
-                    { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'Previsão de Cancelamento' }, Name: 'v_clientes.Previsão de Cancelamento', NativeReferenceName: 'Previsão de Cancelamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'forma_pagamento' }, Name: 'v_clientes.forma_pagamento', NativeReferenceName: 'Pagamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'auxilio' }, Name: 'v_csm.auxilio', NativeReferenceName: 'Auxílio Comercial' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'STATUSRET' }, Name: 'v_csm.STATUSRET', NativeReferenceName: 'Status' },
-                    { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'HS30DIAS' }, Name: 'HISTORICO.HSRECENTE', NativeReferenceName: 'Health Score' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'idcadastro' }, Name: 'CSM.idcadastro', NativeReferenceName: 'ID Cadastro' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'datasolicitacao' }, Name: 'CSM.datasolicitacao', NativeReferenceName: 'Solicitação Cancelamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'link' }, Name: 'CSM.link', NativeReferenceName: 'ADM' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'fidelidade' }, Name: 'CSM.fidelidade', NativeReferenceName: 'Data de Fidelidade' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'datacancelamento' }, Name: 'CSM.datacancelamento', NativeReferenceName: 'Data de Cancelamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'descricaomotivocancelamento' }, Name: 'CSM.descricaomotivocancelamento', NativeReferenceName: 'Motivo de Cancelamento' },
-                    { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'qtd_contatos_retencao' } }, Function: 0 }, Name: 'Sum(CSM.qtd_contatos_retencao)', NativeReferenceName: 'Qtd. Contato' },
-                    { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'qtd_ligacoes_retencao' } }, Function: 0 }, Name: 'Sum(CSM.qtd_ligacoes_retencao)', NativeReferenceName: 'Obs. Ligações' },
-                    { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'o' } }, Property: 'dias_sem_contato' } }, Function: 0 }, Name: 'Sum(OPERACAO_ETAPAS.dias_sem_contato)', NativeReferenceName: 'Dias Sem Contato' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'renovacaoautomatica' }, Name: 'CSM.renovacaoautomatica', NativeReferenceName: 'Renovação Automática' },
-                    { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'ultimo_agendamento' }, Name: 'CSM.ultimo_agendamento', NativeReferenceName: 'Ultimo Agendamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'o' } }, Property: 'flag_renovacao' }, Name: 'Sum(OPERACAO_ETAPAS.flag_renovacao)', NativeReferenceName: 'Fase de Renovação' },
-                    { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'COR_DIAS_DTFIDELIDADE' }, Name: 'HISTORICO.COR_DIAS_DTFIDELIDADE' },
-                    { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'COR_DIAS_DTFATURA' }, Name: 'HISTORICO.COR_DIAS_DTFATURA' },
-                    { Measure: { Expression: { SourceRef: { Source: 'o1' } }, Property: 'DICT RETENCAO PZ' }, Name: 'OPERACAO_APOIO.DICT RETENCAO PZ' }
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'data_entrada' }, Name: 'CLIENTES.data_entrada', NativeReferenceName: 'Entrada' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'data_fatura' }, Name: 'CLIENTES.data_fatura', NativeReferenceName: 'Fatura' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'data_fidelidade' }, Name: 'CLIENTES.data_fidelidade', NativeReferenceName: 'Fidelidade' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'Previsão de Cancelamento' }, Name: 'CLIENTES.Previsão de Cancelamento', NativeReferenceName: 'Previsão de Cancelamento' },
+                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'ultimo_agendamento' }, Name: 'CSM.ultimo_agendamento', NativeReferenceName: 'Último Agendamento' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'status' }, Name: 'CLIENTES.status', NativeReferenceName: 'Status' },
+                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'link' }, Name: 'CSM.link', NativeReferenceName: 'Link' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'forma_pagamento' }, Name: 'CLIENTES.forma_pagamento', NativeReferenceName: 'Pagamento' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'Dias Sem Acesso' }, Name: 'Sum(CLIENTES.Dias Sem Acesso)', NativeReferenceName: 'Dias Sem Acesso' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'qtde_alunos_ativos' }, Name: 'Sum(CLIENTES.qtde_alunos_ativos)', NativeReferenceName: 'Alunos Ativos' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'qtde_faturas_pagas' }, Name: 'Sum(CLIENTES.qtde_faturas_pagas)', NativeReferenceName: 'Faturas Pagas' },
+                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'idcadastro' }, Name: 'CSM.idcadastro', NativeReferenceName: 'Idcadastro' },
+                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'descricaomodelooperacao' }, Name: 'CSM.descricaomodelooperacao', NativeReferenceName: 'Modelo de Operação' },
+                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'descricaomodalidade' }, Name: 'CSM.descricaomodalidade', NativeReferenceName: 'Modalidade' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'csmengajamento' }, Name: 'CLIENTES.csmengajamento', NativeReferenceName: 'Csm Engajamento' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'csmretencao' }, Name: 'CLIENTES.csmretencao', NativeReferenceName: 'Csm Retenção' },
+                    { Measure: { Expression: { SourceRef: { Source: 'h1' } }, Property: 'HS30DIAS' }, Name: 'HISTORICO.HS7DIAS', NativeReferenceName: 'Health Score' },
+                    { Measure: { Expression: { SourceRef: { Source: 'h1' } }, Property: 'HSNOVO30DIAS' }, Name: 'HISTORICO.HSNOVO7DIAS', NativeReferenceName: 'Health Score Novo' },
+                    { Column: { Expression: { SourceRef: { Source: 'c2' } }, Property: 'label' }, Name: 'CLASSIFICAÇÃO.label', NativeReferenceName: 'Classificação HS novo1' },
+                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'nome_fantasia' }, Name: 'CLIENTES.nome_fantasia', NativeReferenceName: 'Nome Fantasia' }
                   ],
-                  Where: whereConditions,
+                  Where: [
+                    {
+                      Condition: {
+                        Comparison: {
+                          ComparisonKind: 0,
+                          Left: { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'cancel_futuro' } },
+                          Right: { Literal: { Value: '1L' } }
+                        }
+                      }
+                    },
+                    {
+                      Condition: {
+                        In: {
+                          Expressions: [{ Column: { Expression: { SourceRef: { Source: 'c3' } }, Property: 'Mês Atual' } }],
+                          Values: [[{ Literal: { Value: "'Mês Atual'" } }]]
+                        }
+                      }
+                    }
+                  ],
                   OrderBy: [
-                    { Direction: 1, Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'STATUSRET' } } }
+                    { Direction: 2, Expression: { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'status' } } }
                   ]
                 },
                 Binding: {
                   Primary: {
-                    Groupings: [{ Projections: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] }]
+                    Groupings: [{ Projections: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] }]
                   },
                   DataReduction: {
-                    DataVolume: 3,
-                    Primary: { Window: { Count: 5000 } }
+                    DataVolume: 4,
+                    Primary: { Window: { Count: 30000 } }
                   },
-                  SuppressedJoinPredicates: [19, 20, 21],
                   Version: 1
                 },
                 ExecutionMetricsKind: 1
@@ -373,7 +366,7 @@ function decodificarDsrParaLinhas(queryResponse) {
   if (!ds) return [];
 
   const valueDicts = ds.ValueDicts || {};
-  const dm0 = ds.PH?.[0]?.DM0 || [];
+  const pageHolders = Array.isArray(ds.PH) ? ds.PH : [];
 
   const codeToName = {};
   for (const s of selects) {
@@ -384,57 +377,63 @@ function decodificarDsrParaLinhas(queryResponse) {
   let prevRowValues = [];
   const linhas = [];
 
-  for (const item of dm0) {
-    if (Array.isArray(item.S)) {
-      schema = item.S;
-    }
+  for (const ph of pageHolders) {
+    const dm0 = Array.isArray(ph.DM0) ? ph.DM0 : [];
 
-    const nullMask = Number(item['Ø'] || 0);
-    const repeatMask = Number(item.R || 0);
-    const compacted = Array.isArray(item.C) ? item.C : [];
-    let cIdx = 0;
-
-    const currentValues = new Array(schema.length).fill(null);
-    const rowObj = {};
-
-    for (let i = 0; i < schema.length; i++) {
-      const col = schema[i];
-      let val = null;
-
-      if (temBit(nullMask, i)) {
-        val = null;
-      } else if (temBit(repeatMask, i)) {
-        val = prevRowValues[i] ?? null;
-      } else {
-        const raw = compacted[cIdx++];
-        if (raw === null || raw === undefined) {
-          val = null;
-        } else if (col.DN && Array.isArray(valueDicts[col.DN])) {
-          val = valueDicts[col.DN][raw] ?? raw;
-        } else if (col.T === 7 && typeof raw === 'number') {
-          val = new Date(raw).toISOString().slice(0, 10); // YYYY-MM-DD
-        } else {
-          val = raw;
-        }
+    for (const item of dm0) {
+      if (Array.isArray(item.S)) {
+        schema = item.S;
       }
 
-      currentValues[i] = val;
-      const fullName = codeToName[col.N] || col.N;
-      rowObj[fullName] = val;
+      const nullMask = Number(item['Ø'] || 0);
+      const repeatMask = Number(item.R || 0);
+      const compacted = Array.isArray(item.C) ? item.C : [];
+      let cIdx = 0;
+
+      const currentValues = new Array(schema.length).fill(null);
+      const rowObj = {};
+
+      for (let i = 0; i < schema.length; i++) {
+        const col = schema[i];
+        let val = null;
+
+        if (temBit(nullMask, i)) {
+          val = null;
+        } else if (temBit(repeatMask, i)) {
+          val = prevRowValues[i] ?? null;
+        } else {
+          const raw = compacted[cIdx++];
+          if (raw === null || raw === undefined) {
+            val = null;
+          } else if (col.DN && Array.isArray(valueDicts[col.DN])) {
+            val = valueDicts[col.DN][raw] ?? raw;
+          } else if (col.T === 7 && typeof raw === 'number') {
+            val = new Date(raw).toISOString().slice(0, 10); // YYYY-MM-DD
+          } else {
+            val = raw;
+          }
+        }
+
+        currentValues[i] = val;
+        const fullName = codeToName[col.N] || col.N;
+        rowObj[fullName] = val;
+      }
+
+      prevRowValues = currentValues;
+
+      const idCadastro = String(rowObj['CSM.idcadastro'] ?? '').trim();
+      if (!idCadastro) continue;
+
+      linhas.push({
+        Idcadastro: idCadastro,
+        'Nome Fantasia': String(rowObj['CLIENTES.nome_fantasia'] ?? '').trim(),
+        Status: String(rowObj['CLIENTES.status'] ?? '').trim(),
+        'Previsão de Cancelamento': rowObj['CLIENTES.Previsão de Cancelamento'] || '',
+        'Último Agendamento': rowObj['CSM.ultimo_agendamento'] || '',
+        Link: String(rowObj['CSM.link'] ?? '').trim(),
+        fromPowerBi: true
+      });
     }
-
-    prevRowValues = currentValues;
-
-    const idCadastro = String(rowObj['CSM.idcadastro'] ?? '').trim();
-    if (!idCadastro) continue;
-
-    linhas.push({
-      Idcadastro: idCadastro,
-      Status: String(rowObj['v_csm.STATUSRET'] ?? '').trim(),
-      'Previsão de Cancelamento': rowObj['v_clientes.Previsão de Cancelamento'] || '',
-      'Último Agendamento': rowObj['CSM.ultimo_agendamento'] || '',
-      fromPowerBi: true
-    });
   }
 
   return linhas;

@@ -109,6 +109,20 @@ app.post('/api/powerbi/sync', async (req, res) => {
   }
 });
 
+function deveIgnorarPorDataAgendamento(valor) {
+  const bruto = String(valor ?? '').trim();
+  if (!bruto) return false;
+
+  const dataISO = normalizarDataISO(valor);
+  if (!dataISO) return false;
+
+  const mesAtual = new Date()
+    .toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+    .slice(0, 7); // Ex: "2026-12"
+
+  return dataISO.slice(0, 7) >= mesAtual;
+}
+
 function aplicarFiltrosPlanilha(rows, body) {
   let filtradas = rows.filter(row => {
     const keyAgendamento = Object.keys(row).find(k => {
@@ -118,7 +132,23 @@ function aplicarFiltrosPlanilha(rows, body) {
       return normKey === 'ultimo agendamento' || normKey === 'ultimo_agendamento';
     });
     const valAgendamento = keyAgendamento ? row[keyAgendamento] : '';
-    return String(valAgendamento ?? '').trim() === '';
+    if (deveIgnorarPorDataAgendamento(valAgendamento)) return false;
+
+    const keySolicitacao = Object.keys(row).find(k => {
+      const normKey = k
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .trim().toLowerCase().replace(/\s+/g, ' ');
+      return (
+        normKey === 'solicitacao cancelamento' ||
+        normKey === 'solicitacao_cancelamento' ||
+        normKey === 'solicitacao de cancelamento' ||
+        normKey === 'datasolicitacao'
+      );
+    });
+    const valSolicitacao = keySolicitacao ? row[keySolicitacao] : '';
+    if (deveIgnorarPorDataAgendamento(valSolicitacao)) return false;
+
+    return true;
   });
 
   const filtro = body.filtro || 'todos';

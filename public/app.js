@@ -675,7 +675,7 @@ $('btnPuxarBi').addEventListener('click', async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao puxar dados do Power BI');
-    alert(`Power BI sincronizado: ${data.total} clientes enviados para preparação.`);
+    alert(`Power BI sincronizado: ${data.total} clientes enviados para preparação (de ${data.totalLidoBI} lidos no BI).`);
   } catch (err) {
     alert(err.message);
   } finally {

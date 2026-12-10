@@ -110,43 +110,54 @@ function isSameMonthBR(dateStr) {
   return fmt.format(new Date(dateStr)) === fmt.format(new Date());
 }
 
-// Deduplicação POR MÊS ATUAL: no mês seguinte, o cliente pode ser cobrado novamente
-async function findLastSentByPhone(telefone) {
+// Deduplicação POR MÊS ATUAL + TEMPLATE (dialog_id): permite avançar na régua (ex: Somente Leitura -> Bloqueado)
+async function findLastSentByPhone(telefone, dialogId = null) {
   if (pool) {
     const res = await pool.query(
       `SELECT * FROM dispatch_logs
        WHERE telefone = $1
          AND (status = 'enviado' OR status IS NULL)
+         AND ($2::varchar IS NULL OR dialog_id = $2)
          AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
              DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')
        ORDER BY enviado_em DESC LIMIT 1`,
-      [telefone]
+      [telefone, dialogId || null]
     );
     return res.rows[0] || null;
   }
   const logs = readLocal().filter(
-    l => l.telefone === telefone && (!l.status || l.status === 'enviado') && isSameMonthBR(l.enviado_em)
+    l =>
+      l.telefone === telefone &&
+      (!l.status || l.status === 'enviado') &&
+      (!dialogId || l.dialog_id === dialogId) &&
+      isSameMonthBR(l.enviado_em)
   );
   return logs.sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em))[0] || null;
 }
 
-async function getSentPhonesSet(telefones) {
+async function getSentPhonesSet(telefones, dialogId = null) {
   if (!telefones || !telefones.length) return new Set();
   if (pool) {
     const res = await pool.query(
       `SELECT DISTINCT telefone FROM dispatch_logs
        WHERE telefone = ANY($1::varchar[])
          AND (status = 'enviado' OR status IS NULL)
+         AND ($2::varchar IS NULL OR dialog_id = $2)
          AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
              DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')`,
-      [telefones]
+      [telefones, dialogId || null]
     );
     return new Set(res.rows.map(r => r.telefone));
   }
   const set = new Set();
   const alvo = new Set(telefones);
   for (const l of readLocal()) {
-    if (alvo.has(l.telefone) && (!l.status || l.status === 'enviado') && isSameMonthBR(l.enviado_em)) {
+    if (
+      alvo.has(l.telefone) &&
+      (!l.status || l.status === 'enviado') &&
+      (!dialogId || l.dialog_id === dialogId) &&
+      isSameMonthBR(l.enviado_em)
+    ) {
       set.add(l.telefone);
     }
   }

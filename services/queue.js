@@ -119,9 +119,8 @@ async function enqueueSheet(fileName, rows, options) {
   });
 
   const allPhones = parsedRows.map(r => r.telefone).filter(Boolean);
-  const sentPhones = await db.getSentPhonesSet(allPhones);
-
   const dlg = chatguru.selecionarDialogo(options.dialogId || options.modoDialogo);
+  const sentPhones = await db.getSentPhonesSet(allPhones, dlg.id);
 
   let selecionados = parsedRows;
   let puladosJaEnviados = 0;
@@ -209,8 +208,8 @@ async function prepareSheet(sheet) {
       }
       if (!item.idCadastro) throw new Error('Idcadastro não encontrado na linha');
 
-      // Checa duplicidade (apenas status = 'enviado')
-      const existing = await db.findLastSentByPhone(item.telefone);
+      // Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)
+      const existing = await db.findLastSentByPhone(item.telefone, item.dialogId);
       if (existing) {
         item.status = 'duplicado';
         item.ultimoEnvio = existing.enviado_em;
@@ -218,7 +217,7 @@ async function prepareSheet(sheet) {
         item.chatUrl = existing.chat_id
           ? `https://s22.chatguru.app/chats#${existing.chat_id}`
           : 'https://s22.chatguru.app/chats';
-        item.erro = `Já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
+        item.erro = `Template já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
 
         await db.saveLog({
           telefone: item.telefone,
@@ -308,7 +307,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
     if (!item.idCadastro) throw new Error('Idcadastro ausente');
 
     if (!forceBypassDuplicate) {
-      const existing = await db.findLastSentByPhone(item.telefone);
+      const existing = await db.findLastSentByPhone(item.telefone, item.dialogId);
       if (existing) {
         item.status = 'duplicado';
         item.ultimoEnvio = existing.enviado_em;
@@ -316,7 +315,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
         item.chatUrl = existing.chat_id
           ? `https://s22.chatguru.app/chats#${existing.chat_id}`
           : 'https://s22.chatguru.app/chats';
-        item.erro = `Já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
+        item.erro = `Template já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
         broadcast();
         return false;
       }
