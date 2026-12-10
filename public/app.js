@@ -286,7 +286,13 @@ function connectSSE() {
       box.classList.remove('hidden');
       $('syncProgressFill').style.width = `${p.percent}%`;
       $('syncProgressPct').textContent = `${p.percent}%`;
-      $('syncProgressLabel').textContent = `Verificando ${p.current} de ${p.total} disparos... (${p.novosRecuperados} recuperados)`;
+      if (p.mode === 'tags') {
+        $('syncProgressLabel').textContent =
+          `Aplicando tags no ChatGuru: ${p.current} de ${p.total} contatos... (${p.pagosAtualizados || 0} Pago • ${p.inadimplentesAtualizados || 0} Inadimplente)`;
+      } else {
+        $('syncProgressLabel').textContent =
+          `Verificando ${p.current} de ${p.total} disparos... (${p.novosRecuperados} recuperados)`;
+      }
     } else {
       $('syncProgressFill').style.width = '100%';
       $('syncProgressPct').textContent = '100%';

@@ -375,7 +375,15 @@ app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) =>
     let erros = 0;
     let primeiroErro = null;
 
-    queue.broadcast('sync_progress', { running: true, current: 0, total, percent: 0, novosRecuperados: 0 });
+    queue.broadcast('sync_progress', {
+      running: true,
+      mode: 'tags',
+      current: 0,
+      total,
+      percent: 0,
+      pagosAtualizados: 0,
+      inadimplentesAtualizados: 0
+    });
 
     for (let i = 0; i < total; i++) {
       const item = pendentes[i];
@@ -401,6 +409,9 @@ app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) =>
         running: true,
         current,
         total,
+        pagosAtualizados: 0,
+        inadimplentesAtualizados: 0,
+        mode: 'tags',
         percent,
         novosRecuperados: pagosAtualizados + inadimplentesAtualizados
       });
@@ -409,6 +420,9 @@ app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) =>
     queue.broadcast('sync_progress', {
       running: false,
       current: total,
+      pagosAtualizados: 0,
+      inadimplentesAtualizados: 0,
+      mode: 'tags',
       total,
       percent: 100,
       novosRecuperados: pagosAtualizados + inadimplentesAtualizados
