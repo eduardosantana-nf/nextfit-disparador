@@ -1,3 +1,5 @@
+const $ = id => document.getElementById(id);
+
 let currentTab = 'na_fila';
 let snapshot = { status: 'idle', items: [], counts: {}, sheets: [], activeSheet: null, countdown: 0 };
 let dbHistory = [];
@@ -168,8 +170,6 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
-const $ = id => document.getElementById(id);
-
 async function init() {
   const res = await fetch('/api/config');
   const cfg = await res.json();
@@ -270,9 +270,9 @@ function render() {
   const cntFila = snapshot.items.filter(i => ['na_fila', 'processando', 'preparando'].includes(i.status)).length;
   const cntEnv = all.filter(i => i.status === 'enviado').length;
   const cntPago = all.filter(i => i.status === 'enviado' && i.pago).length;
-  const cntDup = all.filter(i => i.status === 'duplicado').length;
+  const cntDup = snapshot.items.filter(i => i.status === 'duplicado').length;
   const cntErr = all.filter(i => i.status === 'erro').length;
-  const cntSemFatura = all.filter(i => i.status === 'sem_fatura').length;
+  const cntSemFatura = snapshot.items.filter(i => i.status === 'sem_fatura').length;
 
   $('cnt-na_fila').textContent = cntFila;
   $('cnt-enviado').textContent = cntEnv;
@@ -447,6 +447,7 @@ function renderTable(allItems) {
   const items = allItems.filter(i => {
     if (currentTab === 'na_fila') return ['na_fila', 'processando', 'preparando'].includes(i.status);
     if (currentTab === 'pago') return i.status === 'enviado' && i.pago;
+    if (currentTab === 'duplicado' || currentTab === 'sem_fatura') return !i.fromDb && i.status === currentTab;
     return i.status === currentTab;
   });
 

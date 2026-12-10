@@ -195,6 +195,8 @@ async function enqueueSheet(fileName, rows, options) {
     };
   });
 
+  state.items = state.items.filter(i => i.status !== 'duplicado' && i.status !== 'sem_fatura');
+
   state.sheets.push(sheet);
   state.items.push(...newItems);
   broadcast();
