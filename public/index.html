@@ -248,6 +248,56 @@
             </div>
           </div>
 
+          <div id="syncProgressBox" class="sync-progress hidden">
+            <div class="sync-progress-header">
+              <span id="syncProgressLabel">Verificando pagamentos...</span>
+              <strong id="syncProgressPct" class="mono">0%</strong>
+            </div>
+            <div class="sync-progress-track">
+              <div id="syncProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span>Total Enviados</span>
+              <strong id="kpiEnviados" class="mono">0</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Valor Cobrado</span>
+              <strong id="kpiValor" class="mono">R$ 0,00</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Valor Recuperado</span>
+              <strong id="kpiRecuperado" class="mono" style="color:#10B981;">R$ 0,00</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Taxa de Pagamento</span>
+              <strong id="kpiTaxaPagamento" class="mono" style="color:#10B981;">0%</strong>
+            </div>
+            <div class="kpi-card">
+              <span>Tempo Médio p/ Pagar</span>
+              <strong id="kpiTempoMedio" class="mono">—</strong>
+            </div>
+          </div>
+
+          <div class="charts-grid">
+            <div class="chart-card">
+              <h3>Disparos vs Recuperados (14 dias)</h3>
+              <canvas id="dailyChart" height="140"></canvas>
+            </div>
+            <div class="chart-card">
+              <h3>Distribuição Geral</h3>
+              <canvas id="statusChart" height="140"></canvas>
+            </div>
+          </div>
+
+          <div class="chart-card" style="margin-top: 16px;">
+            <h3>Principais Motivos de Erro</h3>
+            <ul id="topErrorsList" class="errors-list"></ul>
+          </div>
+        </div>
+
         <div id="cohortView" class="dashboard-wrap hidden">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
             <div>
