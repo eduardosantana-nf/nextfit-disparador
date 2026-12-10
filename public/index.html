@@ -162,6 +162,7 @@
             <button class="tab" data-tab="duplicado">Duplicados <span class="count" id="cnt-duplicado">0</span></button>
             <button class="tab" data-tab="erro">Erros <span class="count" id="cnt-erro">0</span></button>
             <button class="tab" data-tab="dashboard">Dashboard</button>
+            <button class="tab" data-tab="cohort">Cohort (Lotes)</button>
           </div>
           <button id="btnClear" class="btn-ghost">Limpar sessão</button>
         </div>
@@ -282,6 +283,67 @@
           <div class="chart-card" style="margin-top: 16px;">
             <h3>Principais Motivos de Erro</h3>
             <ul id="topErrorsList" class="errors-list"></ul>
+          </div>
+        </div>
+
+        <div id="cohortView" class="dashboard-wrap hidden">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+            <div>
+              <h2 style="font-size:15px; color:var(--lilac-text);">Análise de Cohort por Lote de Disparos</h2>
+              <div class="sub">Acompanhe a velocidade de recuperação (D0 até D30+) de cada lote disparado. Clique em um lote para ver os clientes.</div>
+            </div>
+            <button id="btnRefreshCohort" class="btn-secondary" style="padding:8px 14px;">Atualizar Cohort</button>
+          </div>
+
+          <div class="table-wrap" style="border:1px solid var(--border); border-radius:10px; margin-bottom:18px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Lote / Disparo</th>
+                  <th>Template</th>
+                  <th>Disparados</th>
+                  <th title="Pagos no mesmo dia">D0</th>
+                  <th title="1 a 3 dias após disparo">D1–D3</th>
+                  <th title="4 a 7 dias (Semana 1)">Sem 1 (D4–7)</th>
+                  <th title="8 a 14 dias (Semana 2)">Sem 2 (D8–14)</th>
+                  <th title="15 a 30 dias (Semanas 3-4)">Sem 3–4 (D15–30)</th>
+                  <th>Total Pago</th>
+                  <th>Recuperado</th>
+                </tr>
+              </thead>
+              <tbody id="cohortTableBody">
+                <tr><td colspan="10" class="empty">Carregando lotes de disparo...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div id="cohortDetailCard" class="chart-card hidden">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+              <div>
+                <h3 id="cohortDetailTitle" style="margin-bottom:2px;">Detalhes do Lote</h3>
+                <div id="cohortDetailSub" class="sub"></div>
+              </div>
+              <button id="btnSyncCohortBatch" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos deste Lote</button>
+            </div>
+
+            <div style="margin-bottom:16px;">
+              <canvas id="cohortCurveChart" height="95"></canvas>
+            </div>
+
+            <div class="table-wrap" style="border:1px solid var(--border); border-radius:8px; max-height:360px; overflow-y:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cliente / Unidade</th>
+                    <th>Telefone</th>
+                    <th>Valor</th>
+                    <th>Status Pagamento</th>
+                    <th>Tempo p/ Pagar</th>
+                  </tr>
+                </thead>
+                <tbody id="cohortClientsBody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>

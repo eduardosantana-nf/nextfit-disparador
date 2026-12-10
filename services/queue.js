@@ -115,21 +115,23 @@ async function enqueueSheet(fileName, rows, options) {
   const parsedRows = rows.map((row, idx) => {
     const telefoneRaw = row.celular_dono || row.telefone || row.Telefone || '';
     const telefone = chatguru.tratarNumeroGuru(telefoneRaw);
-    return { row, idx, telefoneRaw: String(telefoneRaw), telefone };
+    const idCadastro = extrairIdCadastro(row);
+    return { row, idx, idCadastro, telefoneRaw: String(telefoneRaw), telefone };
   });
 
   const allPhones = parsedRows.map(r => r.telefone).filter(Boolean);
   const dlg = chatguru.selecionarDialogo(options.dialogId || options.modoDialogo);
+  const sentKeys = await db.getSentKeysSet(parsedRows, dlg.id);
   const sentPhones = await db.getSentPhonesSet(allPhones, dlg.id);
 
   let selecionados = parsedRows;
   let puladosJaEnviados = 0;
 
   if (lote > 0) {
-    // Pula quem já foi enviado para pegar o próximo lote de contatos inéditos (ou que deram erro antes)
     const naoEnviados = [];
     for (const r of parsedRows) {
-      if (r.telefone && sentPhones.has(r.telefone)) {
+      const key = `${r.telefone}|${r.idCadastro || ''}`;
+      if (r.telefone && sentKeys.has(key)) {
         puladosJaEnviados++;
       } else {
         naoEnviados.push(r);
@@ -137,8 +139,15 @@ async function enqueueSheet(fileName, rows, options) {
     }
     selecionados = naoEnviados.slice(0, lote);
     if (!selecionados.length) {
-      throw new Error(`Todos os ${puladosJaEnviados} contatos elegíveis desta planilha já foram enviados anteriormente.`);
+      throw new Error(`Todos os ${puladosJaEnviados} contatos elegíveis desta planilha já foram enviados neste template.`);
     }
+  }
+
+  // Conta ocorrências de mesmo ID ou mesmo telefone dentro do lote para destacar multi-unidade
+  const idTotals = {};
+  const idSeen = {};
+  for (const r of selecionados) {
+    if (r.idCadastro) idTotals[r.idCadastro] = (idTotals[r.idCadastro] || 0) + 1;
   }
 
   const sheet = {
@@ -153,31 +162,38 @@ async function enqueueSheet(fileName, rows, options) {
     options
   };
 
-  const newItems = selecionados.map(({ row, idx, telefoneRaw, telefone }) => ({
-    id: `${sheetId}-${idx + 1}`,
-    sheetId,
-    sheetName: fileName,
-    linha: idx + 1,
-    idCadastro: extrairIdCadastro(row),
-    statusPlanilha: String(row.Status || row.status || '').trim(),
-    nome: String(row.nome_dono || row.Nome || 'Cliente').trim(),
-    nomeFantasia: String(row['Nome Fantasia'] || '').trim(),
-    telefoneRaw,
-    telefone,
-    valor: formatarValor(row.valortotalfatura || row.valor),
-    valorMulta: null,
-    dataMulta: extrairDataMulta(row),
-    linkPagamento: null,
-    status: 'preparando',
-    erro: null,
-    chatId: null,
-    chatUrl: null,
-    ultimoEnvio: null,
-    dialogId: dlg.id,
-    dialogLabel: dlg.label,
-    faturaId: null,
-    options
-  }));
+  const newItems = selecionados.map(({ row, idx, idCadastro, telefoneRaw, telefone }) => {
+    const idCount = idCadastro ? (idTotals[idCadastro] || 1) : 1;
+    const idPos = idCadastro ? (idSeen[idCadastro] = (idSeen[idCadastro] || 0) + 1) : 1;
+
+    return {
+      id: `${sheetId}-${idx + 1}`,
+      sheetId,
+      sheetName: fileName,
+      linha: idx + 1,
+      idCadastro,
+      statusPlanilha: String(row.Status || row.status || '').trim(),
+      nome: String(row.nome_dono || row.Nome || 'Cliente').trim(),
+      nomeFantasia: String(row['Nome Fantasia'] || '').trim(),
+      telefoneRaw,
+      telefone,
+      valor: formatarValor(row.valortotalfatura || row.valor),
+      valorMulta: null,
+      dataMulta: extrairDataMulta(row),
+      linkPagamento: null,
+      status: 'preparando',
+      erro: null,
+      chatId: null,
+      chatUrl: null,
+      ultimoEnvio: null,
+      dialogId: dlg.id,
+      dialogLabel: dlg.label,
+      faturaId: null,
+      options,
+      idOcorrencia: idPos,
+      idTotalOcorrencias: idCount
+    };
+  });
 
   state.sheets.push(sheet);
   state.items.push(...newItems);
@@ -209,7 +225,7 @@ async function prepareSheet(sheet) {
       if (!item.idCadastro) throw new Error('Idcadastro não encontrado na linha');
 
       // Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)
-      const existing = await db.findLastSentByPhone(item.telefone, item.dialogId);
+      const existing = await db.findLastSentByPhone(item.telefone, item.dialogId, item.idCadastro);
       if (existing) {
         item.status = 'duplicado';
         item.ultimoEnvio = existing.enviado_em;
@@ -228,7 +244,9 @@ async function prepareSheet(sheet) {
           chat_id: item.chatId,
           status: 'duplicado',
           erro: item.erro,
-          operador: item.options.operador
+          operador: item.options.operador,
+          batch_id: item.sheetId,
+          batch_nome: item.sheetName
         });
 
         sheet.preparedCount++;
@@ -273,12 +291,22 @@ async function prepareSheet(sheet) {
   }
 }
 
-function approveSheet(sheetId) {
+async function approveSheet(sheetId) {
   const sheet = state.sheets.find(s => s.id === sheetId);
   if (!sheet) throw new Error('Planilha não encontrada.');
   if (sheet.status !== 'aguardando_aprovacao') {
     throw new Error('A planilha ainda está preparando os links ou já foi aprovada.');
   }
+
+  await db.saveDispatchBatch({
+    id: sheet.id,
+    nome: sheet.fileName,
+    origem: sheet.options?.origem || 'planilha',
+    filtro: sheet.options?.filtro || 'todos',
+    dialogId: sheet.dialogId,
+    dialogLabel: sheet.dialogLabel,
+    operador: sheet.options?.operador || null
+  }).catch(err => console.warn('[COHORT] Aviso ao salvar lote:', err.message));
 
   sheet.status = 'aprovada';
   broadcast();
@@ -307,7 +335,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
     if (!item.idCadastro) throw new Error('Idcadastro ausente');
 
     if (!forceBypassDuplicate) {
-      const existing = await db.findLastSentByPhone(item.telefone, item.dialogId);
+      const existing = await db.findLastSentByPhone(item.telefone, item.dialogId, item.idCadastro);
       if (existing) {
         item.status = 'duplicado';
         item.ultimoEnvio = existing.enviado_em;
@@ -365,7 +393,9 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       tag: item.options.tag,
       status: 'enviado',
       fatura_id: item.faturaId || null,
-      operador: item.options.operador
+      operador: item.options.operador,
+      batch_id: item.sheetId,
+      batch_nome: item.sheetName
     });
 
     broadcast();

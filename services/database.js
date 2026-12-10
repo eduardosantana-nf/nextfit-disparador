@@ -5,6 +5,113 @@ const { Pool } = require('pg');
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const LOCAL_FILE = path.join(DATA_DIR, 'logs.json');
 
+const ELAPSED_SECONDS_SQL = `
+  CASE
+    WHEN data_pagamento >= enviado_em
+      THEN EXTRACT(EPOCH FROM (data_pagamento - enviado_em))
+    WHEN (data_pagamento + INTERVAL '3 hours') >= enviado_em
+      THEN EXTRACT(EPOCH FROM ((data_pagamento + INTERVAL '3 hours') - enviado_em))
+    WHEN detectado_em >= enviado_em
+      THEN EXTRACT(EPOCH FROM (detectado_em - enviado_em))
+    ELSE 0
+  END
+`;
+
+async function getCohortStats() {
+  if (!pool) return [];
+
+  const res = await pool.query(`
+    WITH base AS (
+      SELECT
+        COALESCE(
+          l.batch_id,
+          'legacy_' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(l.dialog_id, 'geral')
+        ) AS cohort_id,
+        COALESCE(
+          b.nome,
+          l.batch_nome,
+          'Lote ' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY')
+        ) AS cohort_nome,
+        COALESCE(b.dialog_label, l.dialog_id, '—') AS template_label,
+        COALESCE(b.filtro, '—') AS filtro,
+        l.enviado_em,
+        l.status,
+        l.recuperado,
+        l.valor_num,
+        l.valor_recuperado,
+        (${ELAPSED_SECONDS_SQL}) / 86400.0 AS dias_para_pagar
+      FROM dispatch_logs l
+      LEFT JOIN dispatch_batches b ON b.id = l.batch_id
+      WHERE l.status = 'enviado' OR l.status IS NULL
+    )
+    SELECT
+      cohort_id,
+      MAX(cohort_nome) AS cohort_nome,
+      MAX(template_label) AS template_label,
+      MAX(filtro) AS filtro,
+      MIN(enviado_em) AS iniciado_em,
+      COUNT(*)::int AS disparados,
+      COALESCE(SUM(valor_num), 0)::float AS valor_cobrado,
+      COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS total_pagos,
+      COALESCE(SUM(valor_recuperado) FILTER (WHERE recuperado = TRUE), 0)::float AS valor_recuperado,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar < 1)::int AS d0,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 1 AND dias_para_pagar < 4)::int AS d1_3,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 4 AND dias_para_pagar < 8)::int AS d4_7,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 8 AND dias_para_pagar < 15)::int AS d8_14,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 15 AND dias_para_pagar < 31)::int AS d15_30,
+      COUNT(*) FILTER (WHERE recuperado = TRUE AND dias_para_pagar >= 31)::int AS d30_plus
+    FROM base
+    GROUP BY cohort_id
+    ORDER BY MIN(enviado_em) DESC
+    LIMIT 60
+  `);
+
+  return res.rows;
+}
+
+async function getCohortBatchDetails(cohortId) {
+  if (!pool) return { dailyCurve: [], items: [] };
+
+  const itemsRes = await pool.query(
+    `SELECT
+       id, id_cadastro, nome, nome_fantasia, telefone, valor, valor_num,
+       status, pago, recuperado, enviado_em, data_pagamento, valor_recuperado, chat_id,
+       CASE
+         WHEN recuperado = TRUE THEN GREATEST(0, FLOOR((${ELAPSED_SECONDS_SQL}) / 86400.0))::int
+         ELSE NULL
+       END AS dia_pagamento
+     FROM dispatch_logs
+     WHERE (status = 'enviado' OR status IS NULL)
+       AND COALESCE(
+         batch_id,
+         'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')
+       ) = $1
+     ORDER BY recuperado DESC, dia_pagamento ASC NULLS LAST, enviado_em ASC`,
+    [cohortId]
+  );
+
+  const items = itemsRes.rows;
+  const maxDay = Math.max(
+    7,
+    ...items.map(i => (i.dia_pagamento !== null ? Math.min(30, Number(i.dia_pagamento)) : 0))
+  );
+
+  const dailyCurve = [];
+  for (let d = 0; d <= maxDay; d++) {
+    const pagosAteDia = items.filter(i => i.recuperado && i.dia_pagamento !== null && Number(i.dia_pagamento) <= d).length;
+    const pagosNoDia = items.filter(i => i.recuperado && i.dia_pagamento !== null && Number(i.dia_pagamento) === d).length;
+    dailyCurve.push({
+      dia: `D${d}`,
+      diaNum: d,
+      pagosNoDia,
+      pagosAcumulado: pagosAteDia,
+      taxaAcumulada: items.length > 0 ? Number(((pagosAteDia / items.length) * 100).toFixed(1)) : 0
+    });
+  }
+
+  return { dailyCurve, items };
+}
+
 let pool = null;
 
 async function initDB() {
@@ -27,6 +134,21 @@ async function initDB() {
         tag VARCHAR(100),
         enviado_em TIMESTAMPTZ DEFAULT NOW()
       );
+
+      CREATE TABLE IF NOT EXISTS dispatch_batches (
+        id VARCHAR(40) PRIMARY KEY,
+        nome TEXT NOT NULL,
+        origem VARCHAR(30) DEFAULT 'powerbi',
+        filtro VARCHAR(40),
+        dialog_id VARCHAR(60),
+        dialog_label TEXT,
+        operador VARCHAR(120),
+        criado_em TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS batch_id VARCHAR(40);
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS batch_nome TEXT;
+      CREATE INDEX IF NOT EXISTS idx_dispatch_batch_id ON dispatch_logs (batch_id);
 
       CREATE TABLE IF NOT EXISTS auth_session (
         id INT PRIMARY KEY DEFAULT 1,
@@ -110,18 +232,18 @@ function isSameMonthBR(dateStr) {
   return fmt.format(new Date(dateStr)) === fmt.format(new Date());
 }
 
-// Deduplicação POR MÊS ATUAL + TEMPLATE (dialog_id): permite avançar na régua (ex: Somente Leitura -> Bloqueado)
-async function findLastSentByPhone(telefone, dialogId = null) {
+async function findLastSentByPhone(telefone, dialogId = null, idCadastro = null) {
   if (pool) {
     const res = await pool.query(
       `SELECT * FROM dispatch_logs
        WHERE telefone = $1
          AND (status = 'enviado' OR status IS NULL)
          AND ($2::varchar IS NULL OR dialog_id = $2)
+         AND ($3::varchar IS NULL OR id_cadastro = $3)
          AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
              DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')
        ORDER BY enviado_em DESC LIMIT 1`,
-      [telefone, dialogId || null]
+      [telefone, dialogId || null, idCadastro ? String(idCadastro) : null]
     );
     return res.rows[0] || null;
   }
@@ -130,9 +252,44 @@ async function findLastSentByPhone(telefone, dialogId = null) {
       l.telefone === telefone &&
       (!l.status || l.status === 'enviado') &&
       (!dialogId || l.dialog_id === dialogId) &&
+      (!idCadastro || String(l.id_cadastro) === String(idCadastro)) &&
       isSameMonthBR(l.enviado_em)
   );
   return logs.sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em))[0] || null;
+}
+
+async function getSentKeysSet(items, dialogId = null) {
+  if (!items || !items.length) return new Set();
+  const telefones = [...new Set(items.map(i => i.telefone).filter(Boolean))];
+  if (!telefones.length) return new Set();
+
+  if (pool) {
+    const res = await pool.query(
+      `SELECT DISTINCT telefone, COALESCE(id_cadastro, '') AS id_cadastro
+       FROM dispatch_logs
+       WHERE telefone = ANY($1::varchar[])
+         AND (status = 'enviado' OR status IS NULL)
+         AND ($2::varchar IS NULL OR dialog_id = $2)
+         AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
+             DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')`,
+      [telefones, dialogId || null]
+    );
+    return new Set(res.rows.map(r => `${r.telefone}|${r.id_cadastro}`));
+  }
+
+  const set = new Set();
+  const alvo = new Set(telefones);
+  for (const l of readLocal()) {
+    if (
+      alvo.has(l.telefone) &&
+      (!l.status || l.status === 'enviado') &&
+      (!dialogId || l.dialog_id === dialogId) &&
+      isSameMonthBR(l.enviado_em)
+    ) {
+      set.add(`${l.telefone}|${l.id_cadastro || ''}`);
+    }
+  }
+  return set;
 }
 
 async function getSentPhonesSet(telefones, dialogId = null) {
@@ -172,8 +329,8 @@ async function saveLog(entry) {
   if (pool) {
     await pool.query(
       `INSERT INTO dispatch_logs
-        (telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        (telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador, batch_id, batch_nome)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
       [
         entry.telefone || '',
         entry.nome || 'Cliente',
@@ -189,7 +346,9 @@ async function saveLog(entry) {
         entry.tag || null,
         status,
         entry.erro || null,
-        entry.operador || null
+        entry.operador || null,
+        entry.batch_id || null,
+        entry.batch_nome || null
       ]
     );
     return;
@@ -200,20 +359,46 @@ async function saveLog(entry) {
 }
 
 // Busca APENAS disparos com sucesso que ainda NÃO foram marcados como pagos
-async function getPendingPaymentChecks() {
+async function getPendingPaymentChecks(batchId = null) {
   if (pool) {
-    const res = await pool.query(`
-      SELECT id, id_cadastro, fatura_id, nome, telefone, valor_num, enviado_em
-      FROM dispatch_logs
-      WHERE (status = 'enviado' OR status IS NULL)
-        AND (pago IS NULL OR pago = FALSE)
-        AND id_cadastro IS NOT NULL
-        AND id_cadastro <> ''
-      ORDER BY enviado_em DESC
-    `);
+    const res = await pool.query(
+      `SELECT id, id_cadastro, fatura_id, nome, telefone, valor_num, enviado_em
+       FROM dispatch_logs
+       WHERE (status = 'enviado' OR status IS NULL)
+         AND (pago IS NULL OR pago = FALSE)
+         AND id_cadastro IS NOT NULL
+         AND id_cadastro <> ''
+         AND (
+           $1::varchar IS NULL
+           OR COALESCE(batch_id, 'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')) = $1
+         )
+       ORDER BY enviado_em DESC`,
+      [batchId || null]
+    );
     return res.rows;
   }
   return readLocal().filter(l => (!l.status || l.status === 'enviado') && !l.pago && l.id_cadastro);
+}
+
+async function saveDispatchBatch(batch) {
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO dispatch_batches (id, nome, origem, filtro, dialog_id, dialog_label, operador, criado_em)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       nome = EXCLUDED.nome,
+       dialog_id = EXCLUDED.dialog_id,
+       dialog_label = EXCLUDED.dialog_label`,
+    [
+      batch.id,
+      batch.nome,
+      batch.origem || 'powerbi',
+      batch.filtro || 'todos',
+      batch.dialogId || null,
+      batch.dialogLabel || null,
+      batch.operador || null
+    ]
+  );
 }
 
 async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRecuperado }) {
@@ -446,5 +631,9 @@ module.exports = {
   clearAuthSession,
   saveNamedAuthSession,
   getNamedAuthSession,
-  clearNamedAuthSession
+  clearNamedAuthSession,
+  getCohortStats,
+  getCohortBatchDetails,
+  saveDispatchBatch,
+  getSentKeysSet
 };

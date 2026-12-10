@@ -87,6 +87,20 @@ app.post('/api/powerbi/sync', async (req, res) => {
       return res.status(400).json({ error: 'Selecione o template/diálogo que deseja enviar.' });
     }
 
+    const mapaFiltro = {
+      somente_leitura: 'Somente Leitura',
+      bloqueado: 'Bloqueado',
+      todos: 'Todos'
+    };
+    const dataHora = new Date().toLocaleString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const nomeLote = `PowerBI • ${mapaFiltro[filtro] || filtro} (${dataHora})`;
+
     const rawRows = await powerbi.buscarClientesBI({ filtroStatus: filtro });
     const rows = aplicarFiltrosPlanilha(rawRows, req.body);
 
@@ -94,7 +108,8 @@ app.post('/api/powerbi/sync', async (req, res) => {
       return res.status(400).json({ error: 'Nenhum cliente do Power BI atende aos filtros selecionados.' });
     }
 
-    const result = await queue.enqueueSheet('PowerBI - CSM Operação', rows, {
+    const result = await queue.enqueueSheet(nomeLote, rows, {
+      origem: 'powerbi',
       agenteId: req.body.agenteId || AGENTES[0].id,
       tag: req.body.tag || '',
       filtro,
@@ -116,11 +131,11 @@ function deveIgnorarPorDataAgendamento(valor) {
   const dataISO = normalizarDataISO(valor);
   if (!dataISO) return false;
 
-  const mesAtual = new Date()
+  const anoAtual = new Date()
     .toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
-    .slice(0, 7); // Ex: "2026-12"
+    .slice(0, 4); // Ex: "2026"
 
-  return dataISO.slice(0, 7) >= mesAtual;
+  return dataISO.slice(0, 4) >= anoAtual;
 }
 
 function aplicarFiltrosPlanilha(rows, body) {
@@ -296,7 +311,7 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
 
   isSyncingPayments = true;
   try {
-    const pendentes = await db.getPendingPaymentChecks();
+    const batchId = req.body?.batchId || null; const pendentes = await db.getPendingPaymentChecks(batchId);
     const total = pendentes.length;
     let verificados = 0;
     let novosPagos = 0;
@@ -334,6 +349,24 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
     res.status(500).json({ error: err.message });
   } finally {
     isSyncingPayments = false;
+  }
+});
+
+app.get('/api/cohort', requireAuth, async (req, res) => {
+  try {
+    const cohorts = await db.getCohortStats();
+    res.json({ cohorts });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/cohort/:batchId', requireAuth, async (req, res) => {
+  try {
+    const detail = await db.getCohortBatchDetails(req.params.batchId);
+    res.json(detail);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

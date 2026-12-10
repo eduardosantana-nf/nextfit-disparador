@@ -8,6 +8,155 @@ let currentPeriod = 'all';
 let dialogCatalog = [];
 let selectedPreviewItemId = null;
 
+let cohortChartInstance = null;
+let selectedCohortId = null;
+let cohortListCache = [];
+
+function cohortCellHtml(count, total) {
+  if (!total || !count) return `<span class="sub">0</span>`;
+  const pct = ((count / total) * 100).toFixed(0);
+  const alpha = Math.min(0.45, 0.10 + (count / total) * 0.75).toFixed(2);
+  return `<span style="display:inline-block; background:rgba(16,185,129,${alpha}); color:#ECFDF5; padding:3px 7px; border-radius:5px; font-weight:600; font-size:12px;">${count} <span style="opacity:0.75; font-size:11px;">(${pct}%)</span></span>`;
+}
+
+async function loadCohortData() {
+  try {
+    const res = await fetch('/api/cohort');
+    if (!res.ok) return;
+    const data = await res.json();
+    cohortListCache = data.cohorts || [];
+
+    if (!cohortListCache.length) {
+      $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote disparado registrado ainda.</td></tr>`;
+      $('cohortDetailCard').classList.add('hidden');
+      return;
+    }
+
+    $('cohortTableBody').innerHTML = cohortListCache.map(c => {
+      const disp = c.disparados || 0;
+      const pagos = c.total_pagos || 0;
+      const pctTotal = disp > 0 ? ((pagos / disp) * 100).toFixed(1) : '0.0';
+      const dataFmt = c.iniciado_em ? new Date(c.iniciado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
+      const activeStyle = c.cohort_id === selectedCohortId ? 'background:rgba(124,58,237,0.16);' : '';
+
+      return `
+        <tr style="cursor:pointer; ${activeStyle}" onclick="openCohortDetail('${c.cohort_id}')">
+          <td>
+            <strong>${escapeHtml(c.cohort_nome)}</strong>
+            <div class="sub">${dataFmt} • Filtro: ${escapeHtml(c.filtro)}</div>
+          </td>
+          <td class="mono" style="font-size:11px;">${escapeHtml(c.template_label)}</td>
+          <td class="mono"><strong>${disp}</strong></td>
+          <td class="mono">${cohortCellHtml(c.d0, disp)}</td>
+          <td class="mono">${cohortCellHtml(c.d1_3, disp)}</td>
+          <td class="mono">${cohortCellHtml(c.d4_7, disp)}</td>
+          <td class="mono">${cohortCellHtml(c.d8_14, disp)}</td>
+          <td class="mono">${cohortCellHtml(c.d15_30, disp)}</td>
+          <td class="mono" style="color:#10B981;"><strong>${pagos}/${disp} (${pctTotal}%)</strong></td>
+          <td class="mono" style="color:#10B981;">${(c.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+        </tr>`;
+    }).join('');
+
+    const targetId = selectedCohortId && cohortListCache.some(c => c.cohort_id === selectedCohortId)
+      ? selectedCohortId
+      : cohortListCache[0].cohort_id;
+    await openCohortDetail(targetId);
+  } catch (err) {
+    console.error('Erro ao carregar cohort:', err);
+  }
+}
+
+window.openCohortDetail = async cohortId => {
+  selectedCohortId = cohortId;
+  const meta = cohortListCache.find(c => c.cohort_id === cohortId);
+  const res = await fetch(`/api/cohort/${encodeURIComponent(cohortId)}`);
+  if (!res.ok) return;
+  const detail = await res.json();
+
+  $('cohortDetailCard').classList.remove('hidden');
+  $('cohortDetailTitle').textContent = meta ? meta.cohort_nome : `Lote ${cohortId}`;
+  $('cohortDetailSub').textContent = meta
+    ? `${meta.total_pagos} pagos de ${meta.disparados} disparados • Cobrado: ${(meta.valor_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} • Recuperado: ${(meta.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
+    : '';
+
+  if (cohortChartInstance) cohortChartInstance.destroy();
+  cohortChartInstance = new Chart($('cohortCurveChart'), {
+    type: 'line',
+    data: {
+      labels: (detail.dailyCurve || []).map(d => d.dia),
+      datasets: [
+        {
+          label: '% Recuperação Acumulada',
+          data: (detail.dailyCurve || []).map(d => d.taxaAcumulada),
+          borderColor: '#10B981',
+          backgroundColor: 'rgba(16, 185, 129, 0.15)',
+          fill: true,
+          tension: 0.25
+        }
+      ]
+    },
+    options: {
+      plugins: { legend: { labels: { color: '#9CA3AF' } } },
+      scales: {
+        x: { ticks: { color: '#9CA3AF' }, grid: { color: '#1F1F2E' } },
+        y: {
+          min: 0,
+          max: 100,
+          ticks: { color: '#9CA3AF', callback: v => `${v}%` },
+          grid: { color: '#1F1F2E' }
+        }
+      }
+    }
+  });
+
+  $('cohortClientsBody').innerHTML = (detail.items || []).map(it => {
+    const statusBadge = it.recuperado
+      ? `<span style="background:rgba(16,185,129,0.18); color:#10B981; padding:2px 7px; border-radius:4px; font-weight:600; font-size:11px;">Pago ✓</span>`
+      : `<span class="sub">Em aberto</span>`;
+    const tempoTxt = it.recuperado
+      ? (it.dia_pagamento === 0 ? 'No mesmo dia (D0)' : `D+${it.dia_pagamento} (${it.dia_pagamento}d)`)
+      : '—';
+
+    return `
+      <tr>
+        <td>
+          <strong>${escapeHtml(it.nome)}</strong>
+          <div class="sub">ID ${escapeHtml(it.id_cadastro || '-')}${it.nome_fantasia ? ` • ${escapeHtml(it.nome_fantasia)}` : ''}</div>
+        </td>
+        <td class="mono">${escapeHtml(it.telefone)}</td>
+        <td class="mono">R$ ${escapeHtml(it.valor || '0,00')}</td>
+        <td>${statusBadge}</td>
+        <td class="mono" style="font-size:12px;">${tempoTxt}</td>
+      </tr>`;
+  }).join('');
+};
+
+$('btnRefreshCohort').addEventListener('click', () => loadCohortData());
+
+$('btnSyncCohortBatch').addEventListener('click', async () => {
+  if (!selectedCohortId) return;
+  const btn = $('btnSyncCohortBatch');
+  btn.disabled = true;
+  btn.textContent = 'Verificando lote...';
+  try {
+    const res = await fetch('/api/dashboard/sync-payments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ batchId: selectedCohortId })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao verificar lote.');
+    alert(`Lote verificado!\nVerificados: ${data.verificados}\nNovos pagos: ${data.novosPagos}`);
+    await loadCohortData();
+    await loadHistoryAndDashboard();
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Verificar Pagamentos deste Lote';
+  }
+});
+
 function getCustomPreviewTemplates() {
   try { return JSON.parse(localStorage.getItem('nf_preview_templates') || '{}'); } catch { return {}; }
 }
@@ -186,7 +335,7 @@ function render() {
   }).join('');
 
   renderReviewPanel();
-  if (currentTab !== 'dashboard') renderTable(all);
+  if (currentTab !== 'dashboard' && currentTab !== 'cohort') renderTable(all);
 
 }
 
@@ -211,7 +360,7 @@ function renderReviewPanel() {
   const panel = $('reviewPanel');
   const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
 
-  if (!pendingSheet || currentTab === 'dashboard') {
+  if (!pendingSheet || currentTab === 'dashboard' || currentTab === 'cohort') {
     panel.classList.add('hidden');
     return;
   }
@@ -306,7 +455,18 @@ function renderTable(allItems) {
     return;
   }
 
+  const phoneCounts = {};
+  for (const it of items) {
+    if (it.telefone) phoneCounts[it.telefone] = (phoneCounts[it.telefone] || 0) + 1;
+  }
+
   $('tableBody').innerHTML = items.map(item => {
+    const multiIdBadge = (item.idTotalOcorrencias && item.idTotalOcorrencias > 1)
+      ? `<span style="background:rgba(245,158,11,0.18); color:#FCD34D; border:1px solid rgba(245,158,11,0.4); font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-left:6px;">Unidade ${item.idOcorrencia}/${item.idTotalOcorrencias} • Mesmo ID</span>`
+      : (item.telefone && phoneCounts[item.telefone] > 1)
+        ? `<span style="background:rgba(139,92,246,0.2); color:#DDD6FE; border:1px solid rgba(139,92,246,0.45); font-size:10px; font-weight:600; padding:1px 6px; border-radius:4px; margin-left:6px;">Multi-unidade (${phoneCounts[item.telefone]}x)</span>`
+        : '';
+
     let detalhe = '<span class="sub">Pronto para disparo</span>';
     let acoes = '';
     const admUrl = (item.idCadastro && item.idCadastro !== '-')
@@ -358,8 +518,8 @@ function renderTable(allItems) {
     return `
       <tr>
         <td>
-          <strong>${item.nome}</strong>
-          <div class="sub">ID ${item.idCadastro || '-'} • ${item.nomeFantasia || item.sheetName || 'Banco'}</div>
+          <strong>${item.nome}</strong>${multiIdBadge}
+          <div class="sub">ID ${item.idCadastro || '-'}${item.statusPlanilha ? ` • ${item.statusPlanilha}` : ''} • ${item.nomeFantasia || item.sheetName || 'Banco'}</div>
         </td>
         <td class="mono">${item.telefone || item.telefoneRaw}</td>
         <td class="mono">R$ ${item.valor}</td>
@@ -466,12 +626,18 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentTab = btn.dataset.tab;
+
+    $('tableView').classList.add('hidden');
+    $('dashboardView').classList.add('hidden');
+    $('cohortView').classList.add('hidden');
+
     if (currentTab === 'dashboard') {
-      $('tableView').classList.add('hidden');
       $('dashboardView').classList.remove('hidden');
       loadHistoryAndDashboard();
+    } else if (currentTab === 'cohort') {
+      $('cohortView').classList.remove('hidden');
+      loadCohortData();
     } else {
-      $('dashboardView').classList.add('hidden');
       $('tableView').classList.remove('hidden');
       render();
     }
