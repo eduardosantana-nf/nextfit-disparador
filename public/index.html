@@ -120,14 +120,14 @@
               </div>
             </div>
 
-            <div style="display:grid; grid-template-columns:1.3fr 0.7fr; gap:8px; margin-bottom:12px;">
-              <div class="field" style="margin-bottom:0;">
+            <div style="display:grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); gap:8px; margin-bottom:12px;">
+              <div class="field" style="margin-bottom:0; min-width:0;">
                 <label>Agente</label>
-                <select id="agenteSelect"></select>
+                <select id="agenteSelect" style="width:100%; min-width:0;"></select>
               </div>
-              <div class="field" style="margin-bottom:0;">
+              <div class="field" style="margin-bottom:0; min-width:0;">
                 <label>Lote (0 = Todos)</label>
-                <input type="number" id="loteInput" min="0" value="0" class="mono" />
+                <input type="number" id="loteInput" min="0" value="0" class="mono" style="width:100%; min-width:0;" />
               </div>
             </div>
 
@@ -234,16 +234,12 @@
         </div>
 
         <div id="dashboardView" class="dashboard-wrap hidden">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
             <div class="period-pills">
               <button class="period-btn" data-period="day">Hoje</button>
               <button class="period-btn" data-period="week">7 dias</button>
               <button class="period-btn" data-period="month">Este Mês</button>
               <button class="period-btn active" data-period="all">Tudo</button>
-            </div>
-            <div style="display:flex; align-items:center; gap:12px;">
-              <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
-              <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
             </div>
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
               <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
@@ -251,56 +247,6 @@
               <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
             </div>
           </div>
-
-          <div id="syncProgressBox" class="sync-progress hidden">
-            <div class="sync-progress-header">
-              <span id="syncProgressLabel">Verificando pagamentos...</span>
-              <strong id="syncProgressPct" class="mono">0%</strong>
-            </div>
-            <div class="sync-progress-track">
-              <div id="syncProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
-            </div>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-card">
-              <span>Total Enviados</span>
-              <strong id="kpiEnviados" class="mono">0</strong>
-            </div>
-            <div class="kpi-card">
-              <span>Valor Cobrado</span>
-              <strong id="kpiValor" class="mono">R$ 0,00</strong>
-            </div>
-            <div class="kpi-card">
-              <span>Valor Recuperado</span>
-              <strong id="kpiRecuperado" class="mono" style="color:#10B981;">R$ 0,00</strong>
-            </div>
-            <div class="kpi-card">
-              <span>Taxa de Pagamento</span>
-              <strong id="kpiTaxaPagamento" class="mono" style="color:#10B981;">0%</strong>
-            </div>
-            <div class="kpi-card">
-              <span>Tempo Médio p/ Pagar</span>
-              <strong id="kpiTempoMedio" class="mono">—</strong>
-            </div>
-          </div>
-
-          <div class="charts-grid">
-            <div class="chart-card">
-              <h3>Disparos vs Recuperados (14 dias)</h3>
-              <canvas id="dailyChart" height="140"></canvas>
-            </div>
-            <div class="chart-card">
-              <h3>Distribuição Geral</h3>
-              <canvas id="statusChart" height="140"></canvas>
-            </div>
-          </div>
-
-          <div class="chart-card" style="margin-top: 16px;">
-            <h3>Principais Motivos de Erro</h3>
-            <ul id="topErrorsList" class="errors-list"></ul>
-          </div>
-        </div>
 
         <div id="cohortView" class="dashboard-wrap hidden">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
