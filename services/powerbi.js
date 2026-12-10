@@ -1,9 +1,15 @@
 const crypto = require('crypto');
 const db = require('./database');
 
+const PBI_CLIENT_CANDIDATES = [
+  process.env.POWERBI_CLIENT_ID,
+  '04b07795-8ddb-461a-bbee-02f9e1bf7b46', // Microsoft Azure CLI (pré-autorizado para Power BI)
+  '1950a258-227b-4e31-a9cf-717495945fc2'  // Microsoft Azure PowerShell (fallback)
+].filter(Boolean);
+
 const PBI_CONFIG = {
   tenantId: process.env.POWERBI_TENANT_ID || '1a2fa684-1c81-423d-befd-74a51bfeeb3f',
-  clientId: process.env.POWERBI_CLIENT_ID || 'ea0616ba-638b-4df5-95b9-636659b57211',
+  clientId: PBI_CLIENT_CANDIDATES[0],
   scope: 'https://analysis.windows.net/powerbi/api/.default offline_access',
   reportId: process.env.POWERBI_REPORT_ID || '1b0d9151-c6a9-4187-aa43-af63fc9955f5',
   datasetId: process.env.POWERBI_DATASET_ID || 'b24c679f-9f80-4e0c-83c3-740b143a1491',
@@ -18,6 +24,7 @@ let pbiState = {
   refreshToken: null,
   expiresAt: 0,
   userEmail: null,
+  clientId: PBI_CONFIG.clientId,
   pendingDeviceCode: null
 };
 
@@ -67,7 +74,7 @@ async function refreshAccessToken() {
   }
 
   const body = new URLSearchParams({
-    client_id: PBI_CONFIG.clientId,
+    client_id: pbiState.clientId || PBI_CONFIG.clientId,
     grant_type: 'refresh_token',
     refresh_token: pbiState.refreshToken,
     scope: PBI_CONFIG.scope
@@ -115,21 +122,36 @@ async function iniciarDeviceLogin() {
     activePollTimer = null;
   }
 
-  const body = new URLSearchParams({
-    client_id: PBI_CONFIG.clientId,
-    scope: PBI_CONFIG.scope
-  });
+  let data = null;
+  let chosenClientId = null;
+  let lastError = 'Não foi possível iniciar o login da Microsoft.';
 
-  const res = await fetch(`https://login.microsoftonline.com/${PBI_CONFIG.tenantId}/oauth2/v2.0/devicecode`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString()
-  });
+  for (const candidateId of PBI_CLIENT_CANDIDATES) {
+    const body = new URLSearchParams({
+      client_id: candidateId,
+      scope: PBI_CONFIG.scope
+    });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.device_code) {
-    throw new Error(data.error_description || data.error || 'Não foi possível iniciar o login da Microsoft.');
+    const res = await fetch(`https://login.microsoftonline.com/${PBI_CONFIG.tenantId}/oauth2/v2.0/devicecode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    });
+
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json.device_code) {
+      data = json;
+      chosenClientId = candidateId;
+      break;
+    }
+    lastError = json.error_description || json.error || lastError;
   }
+
+  if (!data || !chosenClientId) {
+    throw new Error(lastError);
+  }
+
+  pbiState.clientId = chosenClientId;
 
   const info = {
     userCode: data.user_code,
@@ -151,7 +173,7 @@ async function iniciarDeviceLogin() {
     try {
       const tokenBody = new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-        client_id: PBI_CONFIG.clientId,
+        client_id: chosenClientId,
         device_code: deviceCode
       });
 
