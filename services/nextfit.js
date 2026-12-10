@@ -140,6 +140,49 @@ function normalizarMesAno(valor) {
   return str.slice(0, 7);
 }
 
+async function obterDadosCliente(codigoCadastro) {
+  const token = await getValidToken();
+
+  const filter = JSON.stringify([
+    { property: 'Id', operator: 'equal', value: String(codigoCadastro), and: false }
+  ]);
+  const includes = JSON.stringify(['Cidade']);
+
+  const url = `${BASE_URL}/Cadastro/Listar?filter=${encodeURIComponent(filter)}&includes=${encodeURIComponent(includes)}`;
+
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      ...NEXTFIT_HEADERS
+    }
+  });
+
+  if (res.status === 401) {
+    await refreshAccessToken();
+    return obterDadosCliente(codigoCadastro);
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.Success) {
+    throw new Error(data.Message || `Erro ao buscar dados do cadastro ${codigoCadastro}`);
+  }
+
+  const cliente = (data.Content || [])[0];
+  if (!cliente) {
+    throw new Error(`Cadastro ${codigoCadastro} não encontrado no Next Fit ADM`);
+  }
+
+  const ddd = String(cliente.DddFone || '').replace(/\D/g, '');
+  const fone = String(cliente.Fone || '').replace(/\D/g, '');
+
+  return {
+    nome: String(cliente.Nome || cliente.RazaoSocial || `Cliente ${codigoCadastro}`).trim(),
+    nomeFantasia: String(cliente.Nome || '').trim(),
+    telefoneRaw: `${ddd}${fone}`
+  };
+}
+
 async function obterLinkPagamento(codigoCadastro) {
   const token = await getValidToken();
 
@@ -339,5 +382,6 @@ module.exports = {
   getAuthStatus,
   obterLinkPagamento,
   obterValorMulta,
-  verificarPagamento
+  verificarPagamento,
+  obterDadosCliente
 };

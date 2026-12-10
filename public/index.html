@@ -56,6 +56,10 @@
       </div>
 
       <div class="auth-area">
+        <div class="auth-pill" id="pbiPill" title="Clique para conectar ou desconectar do Power BI">
+          <span class="dot" id="pbiDot"></span>
+          <span id="pbiText">Conectar Power BI</span>
+        </div>
         <div class="auth-pill connected">
           <span class="dot"></span>
           <span id="authLabel">Conectado</span>
@@ -69,6 +73,15 @@
         <section class="panel">
           <h2>Nova Planilha</h2>
           <form id="uploadForm">
+            <button type="button" class="btn btn-primary" id="btnPuxarBi" style="margin-bottom:4px;">
+              Puxar do Power BI
+            </button>
+            <div id="pbiDeviceBox" class="hidden" style="background:rgba(139,92,246,0.12); border:1px solid rgba(139,92,246,0.35); border-radius:10px; padding:12px; font-size:12px; line-height:1.5;">
+              <div style="font-weight:600; color:#e9d5ff; margin-bottom:4px;">Autorizar Power BI</div>
+              <div>1. Acesse: <a id="pbiVerifyLink" href="https://microsoft.com/devicelogin" target="_blank" style="color:#c084fc; text-decoration:underline;">microsoft.com/devicelogin</a></div>
+              <div>2. Digite o código: <strong id="pbiUserCode" style="font-size:15px; letter-spacing:1px; color:#fff; user-select:all;"></strong></div>
+              <div style="color:var(--muted); margin-top:4px;">Aguardando confirmação na Microsoft...</div>
+            </div>
             <label class="dropzone" id="dropzone">
               <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" hidden />
               <strong id="fileNameLabel">Selecionar CSV ou XLSX</strong>
@@ -86,21 +99,17 @@
             </div>
 
             <div class="field">
-              <label>Diálogo</label>
-              <select id="dialogoSelect">
-                <option value="auto">Automático (Manhã / Tarde)</option>
-                <option value="manha">Forçar Manhã</option>
-                <option value="tarde">Forçar Tarde</option>
+              <label>Filtro de Clientes (Status)</label>
+              <select id="filtroSelect">
+                <option value="somente_leitura">Somente Leitura</option>
+                <option value="bloqueado">Bloqueado</option>
+                <option value="todos">Todos (Somente Leitura + Bloqueado)</option>
               </select>
             </div>
 
             <div class="field">
-              <label>Filtro de Clientes</label>
-              <select id="filtroSelect">
-                <option value="somente_leitura">Somente Leitura (coluna Status)</option>
-                <option value="bloqueado">Bloqueado (coluna Status)</option>
-                <option value="todos">Todos os clientes da planilha</option>
-              </select>
+              <label>Template / Diálogo ChatGuru</label>
+              <select id="dialogoSelect"></select>
             </div>
 
             <div class="field">
@@ -155,6 +164,44 @@
             <button class="tab" data-tab="dashboard">Dashboard</button>
           </div>
           <button id="btnClear" class="btn-ghost">Limpar sessão</button>
+        </div>
+
+        <div id="reviewPanel" class="hidden" style="padding:16px; border-bottom:1px solid var(--border); background:linear-gradient(180deg, rgba(46,16,101,0.32) 0%, rgba(19,19,26,0.95) 100%);">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+            <div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span style="background:rgba(124,58,237,0.25); color:#DDD6FE; border:1px solid #7C3AED; font-size:11px; font-weight:700; padding:2px 8px; border-radius:99px;">CONFERÊNCIA PRÉ-DISPARO</span>
+                <strong id="reviewSheetTitle" style="font-size:14px; color:#fff;"></strong>
+              </div>
+              <div id="reviewSummaryText" class="sub" style="margin-top:4px; font-size:12px;"></div>
+            </div>
+
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button type="button" id="btnReviewDiscard" class="btn-danger" style="padding:8px 14px;">Descartar Lista</button>
+              <button type="button" id="btnReviewConfirm" class="btn-approve" style="padding:9px 16px; font-size:13px;">Confirmar e Disparar</button>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: 1.4fr 1fr; gap:14px;">
+            <div style="background:#0B141A; border:1px solid #22303A; border-radius:10px; padding:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
+                <span style="font-size:11px; font-weight:600; color:#8696A0;">PRÉVIA DA MENSAGEM NO WHATSAPP</span>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <select id="previewClientSelect" style="background:#111B21; color:#E9EDEF; border:1px solid #2A3942; border-radius:6px; padding:4px 8px; font-size:11px; max-width:210px;"></select>
+                  <button type="button" id="btnEditPreviewTpl" class="btn-ghost" style="font-size:11px; padding:4px 8px; border:1px solid #2A3942; border-radius:6px;">Editar texto</button>
+                </div>
+              </div>
+              <div id="whatsappPreviewBubble" style="background:#005C4B; color:#E9EDEF; border-radius:8px 8px 8px 2px; padding:10px 12px; font-size:12.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word;"></div>
+            </div>
+
+            <div style="background:var(--bg-base); border:1px solid var(--border); border-radius:10px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+              <div>
+                <div style="font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:8px;">CAMPOS PERSONALIZADOS ENVIADOS AO GURU</div>
+                <div id="previewFieldsBox" style="display:flex; flex-direction:column; gap:6px; font-size:12px;"></div>
+              </div>
+              <div class="sub" style="font-size:11px;">Clique em <strong>Prévia</strong> em qualquer linha da lista abaixo para simular outro cliente.</div>
+            </div>
+          </div>
         </div>
 
         <div id="tableView" class="table-wrap">

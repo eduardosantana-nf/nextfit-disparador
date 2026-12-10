@@ -43,7 +43,10 @@ function getSnapshot() {
       total: s.total,
       puladosJaEnviados: s.puladosJaEnviados || 0,
       preparedCount: s.preparedCount,
-      status: s.status
+      status: s.status,
+      dialogId: s.dialogId,
+      dialogLabel: s.dialogLabel,
+      filtro: s.options?.filtro || 'todos'
     })),
     counts,
     countdown: state.countdown,
@@ -118,6 +121,8 @@ async function enqueueSheet(fileName, rows, options) {
   const allPhones = parsedRows.map(r => r.telefone).filter(Boolean);
   const sentPhones = await db.getSentPhonesSet(allPhones);
 
+  const dlg = chatguru.selecionarDialogo(options.dialogId || options.modoDialogo);
+
   let selecionados = parsedRows;
   let puladosJaEnviados = 0;
 
@@ -144,6 +149,8 @@ async function enqueueSheet(fileName, rows, options) {
     puladosJaEnviados,
     preparedCount: 0,
     status: 'preparando',
+    dialogId: dlg.id,
+    dialogLabel: dlg.label,
     options
   };
 
@@ -153,6 +160,7 @@ async function enqueueSheet(fileName, rows, options) {
     sheetName: fileName,
     linha: idx + 1,
     idCadastro: extrairIdCadastro(row),
+    statusPlanilha: String(row.Status || row.status || '').trim(),
     nome: String(row.nome_dono || row.Nome || 'Cliente').trim(),
     nomeFantasia: String(row['Nome Fantasia'] || '').trim(),
     telefoneRaw,
@@ -166,7 +174,8 @@ async function enqueueSheet(fileName, rows, options) {
     chatId: null,
     chatUrl: null,
     ultimoEnvio: null,
-    dialogLabel: null,
+    dialogId: dlg.id,
+    dialogLabel: dlg.label,
     faturaId: null,
     options
   }));
@@ -187,7 +196,17 @@ async function prepareSheet(sheet) {
     if (sheet.status === 'cancelada') break;
 
     try {
-      if (!item.telefone) throw new Error('Telefone inválido ou ausente na planilha');
+      if (!item.telefone || item.nome === 'Cliente' || item.nome.startsWith('Cliente ')) {
+        const dadosCli = await nextfit.obterDadosCliente(item.idCadastro);
+        item.nome = dadosCli.nome;
+        item.nomeFantasia = dadosCli.nomeFantasia;
+        item.telefoneRaw = dadosCli.telefoneRaw;
+        item.telefone = chatguru.tratarNumeroGuru(dadosCli.telefoneRaw);
+      }
+
+      if (!item.telefone || item.telefone.length < 12) {
+        throw new Error(`Telefone inválido ou ausente no cadastro ${item.idCadastro}: "${item.telefoneRaw || ''}"`);
+      }
       if (!item.idCadastro) throw new Error('Idcadastro não encontrado na linha');
 
       // Checa duplicidade (apenas status = 'enviado')
@@ -323,7 +342,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       valorMulta: item.valorMulta,
       linkPagamento: item.linkPagamento,
       dataMulta: item.dataMulta,
-      modoDialogo: item.options.modoDialogo,
+      dialogId: item.dialogId || item.options.dialogId || item.options.modoDialogo,
       userId: item.options.agenteId,
       tag: item.options.tag
     });

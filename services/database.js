@@ -37,6 +37,15 @@ async function initDB() {
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        id VARCHAR(60) PRIMARY KEY,
+        access_token TEXT,
+        refresh_token TEXT,
+        expires_at BIGINT DEFAULT 0,
+        user_email TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'enviado';
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS erro TEXT;
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS nome_fantasia TEXT;
@@ -143,6 +152,7 @@ async function getSentPhonesSet(telefones) {
   }
   return set;
 }
+
 
 async function saveLog(entry) {
   const status = entry.status || 'enviado';
@@ -364,6 +374,52 @@ async function clearAuthSession() {
   if (fs.existsSync(AUTH_FILE)) fs.unlinkSync(AUTH_FILE);
 }
 
+async function saveNamedAuthSession(sessionId, session) {
+  if (pool) {
+    await pool.query(
+      `INSERT INTO auth_sessions (id, access_token, refresh_token, expires_at, user_email, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         access_token = EXCLUDED.access_token,
+         refresh_token = EXCLUDED.refresh_token,
+         expires_at = EXCLUDED.expires_at,
+         user_email = EXCLUDED.user_email,
+         updated_at = NOW()`,
+      [sessionId, session.accessToken, session.refreshToken, session.expiresAt || 0, session.userEmail || null]
+    );
+    return;
+  }
+  fs.writeFileSync(path.join(DATA_DIR, `${sessionId}.json`), JSON.stringify(session, null, 2), 'utf8');
+}
+
+async function getNamedAuthSession(sessionId) {
+  if (pool) {
+    const res = await pool.query('SELECT * FROM auth_sessions WHERE id = $1', [sessionId]);
+    if (!res.rows.length) return null;
+    const r = res.rows[0];
+    return {
+      accessToken: r.access_token,
+      refreshToken: r.refresh_token,
+      expiresAt: Number(r.expires_at || 0),
+      userEmail: r.user_email
+    };
+  }
+  try {
+    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, `${sessionId}.json`), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function clearNamedAuthSession(sessionId) {
+  if (pool) {
+    await pool.query('DELETE FROM auth_sessions WHERE id = $1', [sessionId]);
+    return;
+  }
+  const f = path.join(DATA_DIR, `${sessionId}.json`);
+  if (fs.existsSync(f)) fs.unlinkSync(f);
+}
+
 module.exports = {
   initDB,
   findLastSentByPhone,
@@ -376,5 +432,8 @@ module.exports = {
   getDashboardStats,
   saveAuthSession,
   loadAuthSession,
-  clearAuthSession
+  clearAuthSession,
+  saveNamedAuthSession,
+  getNamedAuthSession,
+  clearNamedAuthSession
 };

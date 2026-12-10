@@ -8,9 +8,13 @@ const db = require('./services/database');
 const nextfit = require('./services/nextfit');
 const queue = require('./services/queue');
 
+const powerbi = require('./services/powerbi');
+
 const app = express();
 const upload = multer({ storage: multer.memoryStorage() });
 const PORT = process.env.PORT || 3000;
+
+const chatguru = require('./services/chatguru');
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
@@ -28,7 +32,11 @@ function requireAuth(req, res, next) {
 
 app.get('/api/config', async (req, res) => {
   await nextfit.ensureFreshSession();
-  res.json({ agentes: AGENTES, auth: nextfit.getAuthStatus() });
+  res.json({
+    agentes: AGENTES,
+    dialogos: chatguru.DIALOG_CATALOG,
+    auth: nextfit.getAuthStatus()
+  });
 });
 
 app.post('/api/auth/login', async (req, res) => {
@@ -44,6 +52,110 @@ app.post('/api/auth/logout', async (req, res) => {
   await nextfit.logoutNextFit();
   res.json({ ok: true });
 });
+
+app.get('/api/powerbi/status', (req, res) => {
+  res.json(powerbi.getAuthStatus());
+});
+
+app.post('/api/powerbi/device-login', async (req, res) => {
+  try {
+    const info = await powerbi.iniciarDeviceLogin();
+    res.json({ ok: true, ...info });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/powerbi/logout', async (req, res) => {
+  await powerbi.logoutPowerBi();
+  res.json({ ok: true });
+});
+
+app.post('/api/powerbi/sync', async (req, res) => {
+  try {
+    await nextfit.ensureFreshSession();
+    if (!nextfit.getAuthStatus().connected) {
+      return res.status(401).json({ error: 'Conecte sua conta Next Fit ADM antes de puxar os clientes.' });
+    }
+    if (!powerbi.getAuthStatus().authenticated) {
+      return res.status(401).json({ error: 'Conecte sua conta Microsoft Power BI antes de puxar os clientes.' });
+    }
+
+    const filtro = req.body.filtro || 'todos';
+    const dialogId = String(req.body.dialogId || '').trim();
+    if (!dialogId) {
+      return res.status(400).json({ error: 'Selecione o template/diálogo que deseja enviar.' });
+    }
+
+    const rawRows = await powerbi.buscarClientesBI({ filtroStatus: filtro });
+    const rows = aplicarFiltrosPlanilha(rawRows, req.body);
+
+    if (!rows.length) {
+      return res.status(400).json({ error: 'Nenhum cliente do Power BI atende aos filtros selecionados.' });
+    }
+
+    const result = await queue.enqueueSheet('PowerBI - CSM Operação', rows, {
+      agenteId: req.body.agenteId || AGENTES[0].id,
+      tag: req.body.tag || '',
+      filtro,
+      dialogId,
+      lote: req.body.lote || 0,
+      operador: nextfit.getAuthStatus().userEmail
+    });
+
+    res.json({ ok: true, totalLidoBI: rawRows.length, ...result });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+function aplicarFiltrosPlanilha(rows, body) {
+  let filtradas = rows.filter(row => {
+    const keyAgendamento = Object.keys(row).find(k => {
+      const normKey = k
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .trim().toLowerCase().replace(/\s+/g, ' ');
+      return normKey === 'ultimo agendamento' || normKey === 'ultimo_agendamento';
+    });
+    const valAgendamento = keyAgendamento ? row[keyAgendamento] : '';
+    return String(valAgendamento ?? '').trim() === '';
+  });
+
+  const filtro = body.filtro || 'todos';
+  if (filtro === 'somente_leitura' || filtro === 'bloqueado') {
+    filtradas = filtradas.filter(row => {
+      const keyStatus = Object.keys(row).find(k => k.trim().toLowerCase() === 'status');
+      const statusBruto = keyStatus ? row[keyStatus] : '';
+      const norm = String(statusBruto)
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .trim().toLowerCase();
+      return filtro === 'somente_leitura'
+        ? norm.includes('somente leitura')
+        : norm.includes('bloqueado');
+    });
+  }
+
+  const dataInicio = String(body.dataCancelamentoInicio || '').trim();
+  const dataFim = String(body.dataCancelamentoFim || '').trim();
+  if (dataInicio || dataFim) {
+    filtradas = filtradas.filter(row => {
+      const keyPrev = Object.keys(row).find(k => {
+        const normKey = k
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .trim().toLowerCase().replace(/\s+/g, ' ');
+        return normKey === 'previsao de cancelamento' || normKey === 'previsao_de_cancelamento';
+      });
+      const prevBruta = keyPrev ? row[keyPrev] : '';
+      const dataISO = normalizarDataISO(prevBruta);
+      if (!dataISO) return false;
+      if (dataInicio && dataISO < dataInicio) return false;
+      if (dataFim && dataISO > dataFim) return false;
+      return true;
+    });
+  }
+
+  return filtradas;
+}
 
 function normalizarDataISO(valor) {
   if (valor === null || valor === undefined || valor === '') return '';
@@ -99,61 +211,23 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
 
     if (!rows.length) return res.status(400).json({ error: 'A planilha está vazia.' });
 
-    // Ignora clientes com data preenchida em "Último Agendamento" (solicitaram cancelamento)
-    rows = rows.filter(row => {
-      const keyAgendamento = Object.keys(row).find(k => {
-        const normKey = k
-          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-          .trim().toLowerCase().replace(/\s+/g, ' ');
-        return normKey === 'ultimo agendamento' || normKey === 'ultimo_agendamento';
-      });
-      const valAgendamento = keyAgendamento ? row[keyAgendamento] : '';
-      return String(valAgendamento ?? '').trim() === '';
-    });
-
     const filtro = req.body.filtro || 'todos';
-    if (filtro === 'somente_leitura' || filtro === 'bloqueado') {
-      rows = rows.filter(row => {
-        const keyStatus = Object.keys(row).find(k => k.trim().toLowerCase() === 'status');
-        const statusBruto = keyStatus ? row[keyStatus] : '';
-        const norm = String(statusBruto)
-          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-          .trim().toLowerCase();
-        return filtro === 'somente_leitura'
-          ? norm.includes('somente leitura')
-          : norm.includes('bloqueado');
-      });
+    const dialogId = String(req.body.dialogId || '').trim();
+    if (!dialogId) {
+      return res.status(400).json({ error: 'Selecione o template/diálogo que deseja enviar.' });
     }
 
-    const dataInicio = String(req.body.dataCancelamentoInicio || '').trim(); // YYYY-MM-DD
-    const dataFim = String(req.body.dataCancelamentoFim || '').trim(); // YYYY-MM-DD
-    if (dataInicio || dataFim) {
-      rows = rows.filter(row => {
-        const keyPrev = Object.keys(row).find(k => {
-          const normKey = k
-            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-            .trim().toLowerCase().replace(/\s+/g, ' ');
-          return normKey === 'previsao de cancelamento' || normKey === 'previsao_de_cancelamento';
-        });
-        const prevBruta = keyPrev ? row[keyPrev] : '';
-        const dataISO = normalizarDataISO(prevBruta);
-        if (!dataISO) return false;
-        if (dataInicio && dataISO < dataInicio) return false;
-        if (dataFim && dataISO > dataFim) return false;
-        return true;
-      });
-    }
+    rows = aplicarFiltrosPlanilha(rows, req.body);
 
     if (!rows.length) {
       return res.status(400).json({ error: 'Nenhum cliente da planilha atende aos filtros selecionados.' });
     }
 
-    const modoDialogo = filtro === 'bloqueado' ? 'bloqueado' : (req.body.modoDialogo || 'auto');
-
     const result = await queue.enqueueSheet(req.file.originalname, rows, {
       agenteId: req.body.agenteId || AGENTES[0].id,
       tag: req.body.tag || '',
-      modoDialogo,
+      filtro,
+      dialogId,
       lote: req.body.lote || 0,
       operador: nextfit.getAuthStatus().userEmail
     });
@@ -290,5 +364,6 @@ app.get('/api/events', (req, res) => {
 
 db.initDB().then(async () => {
   await nextfit.initAuth();
+  await powerbi.initAuth();
   app.listen(PORT, () => console.log(`Servidor Next Fit Disparador rodando na porta ${PORT}`));
 });

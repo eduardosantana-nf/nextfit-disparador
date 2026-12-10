@@ -3,12 +3,59 @@ const CHATGURU = {
   account_id: process.env.CHATGURU_ACCOUNT_ID || '67098a4f932e5cf93c7b4f2e',
   phone_id: process.env.CHATGURU_PHONE_ID || '6a591d4935b249fd6993d9c0',
   url: process.env.CHATGURU_URL || 'https://s22.chatguru.app/api/v1',
-  dialogs: {
-    manha: process.env.DIALOG_MANHA || '6ac7994c03a2034e081d4322',
-    tarde: process.env.DIALOG_TARDE || '6ac799a66dfeec20f21f0d55',
-    bloqueado: process.env.DIALOG_BLOQUEADO || '6ac79daeda0cfcef9a305496'
-  }
 };
+
+const DIALOG_CATALOG = [
+  {
+    id: '6ac799a66dfeec20f21f0d55',
+    code: 'm05_somenteleitura_13dias',
+    label: 'm05_somenteleitura_13dias (Somente Leitura)',
+    filtroSugerido: 'somente_leitura',
+    previewTemplate:
+      'Olá, *{nome}*! Identificamos uma fatura em aberto na sua conta Next Fit no valor de *R$ {valor}*.\n\n' +
+      'Para evitar o bloqueio do seu sistema (previsão em *{data_cancelamento}*), regularize pelo link abaixo:\n' +
+      '{link}'
+  },
+  {
+    id: '6ac7a37b7906ec5665591853',
+    code: 'm15_bloqueado_27dias',
+    label: 'm15_bloqueado_27dias (Bloqueado)',
+    filtroSugerido: 'bloqueado',
+    previewTemplate:
+      'Olá, *{nome}*! Seu acesso ao Next Fit encontra-se bloqueado devido à fatura em aberto de *R$ {valor}*.\n\n' +
+      'Caso não haja regularização até *{data_cancelamento}*, ocorrerá o cancelamento automático com multa contratual prevista de *R$ {multa}*.\n\n' +
+      'Regularize agora pelo link:\n{link}'
+  },
+  {
+    id: '6ac7994c03a2034e081d4322',
+    code: 'dialogo_manha_legado',
+    label: 'Legado Manhã (6ac7994c03a2034e081d4322)',
+    filtroSugerido: '',
+    previewTemplate:
+      'Olá, *{nome}*! Segue o link para pagamento da sua fatura Next Fit (*R$ {valor}*):\n{link}'
+  },
+  {
+    id: '6ac79daeda0cfcef9a305496',
+    code: 'bloqueado_legado',
+    label: 'Legado Bloqueado (6ac79daeda0cfcef9a305496)',
+    filtroSugerido: '',
+    previewTemplate:
+      'Olá, *{nome}*! Pendência identificada no valor de *R$ {valor}* (multa prevista: *R$ {multa}*, data: *{data_cancelamento}*).\n{link}'
+  }
+];
+
+function selecionarDialogo(dialogIdOuCodigo) {
+  const encontrado = DIALOG_CATALOG.find(
+    d => d.id === dialogIdOuCodigo || d.code === dialogIdOuCodigo
+  );
+  if (encontrado) {
+    return { id: encontrado.id, label: encontrado.code };
+  }
+  if (dialogIdOuCodigo && /^[a-f0-9]{24}$/i.test(String(dialogIdOuCodigo).trim())) {
+    return { id: String(dialogIdOuCodigo).trim(), label: String(dialogIdOuCodigo).trim() };
+  }
+  return { id: DIALOG_CATALOG[0].id, label: DIALOG_CATALOG[0].code };
+}
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -34,25 +81,6 @@ function tratarNumeroGuru(numeroBruto) {
     }
   }
   return '55' + number;
-}
-
-function selecionarDialogo(modo) {
-  if (modo === 'bloqueado') return { id: CHATGURU.dialogs.bloqueado, label: 'Bloqueado' };
-  if (modo === 'manha') return { id: CHATGURU.dialogs.manha, label: 'Manhã' };
-  if (modo === 'tarde') return { id: CHATGURU.dialogs.tarde, label: 'Tarde' };
-
-  const horaBrasilia = parseInt(
-    new Intl.DateTimeFormat('pt-BR', {
-      timeZone: 'America/Sao_Paulo',
-      hour: '2-digit',
-      hour12: false
-    }).format(new Date()),
-    10
-  );
-
-  return horaBrasilia < 12
-    ? { id: CHATGURU.dialogs.manha, label: 'Manhã (Auto)' }
-    : { id: CHATGURU.dialogs.tarde, label: 'Tarde (Auto)' };
 }
 
 async function postChatGuru(action, extras = {}) {
@@ -122,7 +150,7 @@ async function enviarComRetentativa(action, extras) {
   }
 }
 
-async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, modoDialogo, userId, tag }) {
+async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, dialogId, modoDialogo, userId, tag }) {
   const contato = await garantirContatoNoGuru(numero, nome, userId);
   let chatId = contato.chatId;
 
@@ -131,7 +159,7 @@ async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta,
     field__link_pagamento_retencao: linkPagamento,
     field__Valor_da_fatura_em_aberto: valorFormatado
   };
-  if (valorMulta) {
+  if (valorMulta !== undefined && valorMulta !== null && valorMulta !== '') {
     customFields.field__valor_multa_retencao = valorMulta;
   }
   if (dataMulta) {
@@ -155,7 +183,7 @@ async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta,
     }).catch(() => {});
   }
 
-  const dialogo = selecionarDialogo(modoDialogo);
+  const dialogo = selecionarDialogo(dialogId || modoDialogo);
   const resDialog = await enviarComRetentativa('dialog_execute', {
     chat_number: numero,
     dialog_id: dialogo.id
@@ -205,6 +233,7 @@ function alternarNonoDigito(numero) {
 }
 
 module.exports = {
+  DIALOG_CATALOG,
   tratarNumeroGuru,
   selecionarDialogo,
   dispararContato

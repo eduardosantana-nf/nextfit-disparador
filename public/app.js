@@ -5,6 +5,20 @@ let dailyChartInstance = null;
 let statusChartInstance = null;
 let currentPeriod = 'all';
 
+let dialogCatalog = [];
+let selectedPreviewItemId = null;
+
+function getCustomPreviewTemplates() {
+  try { return JSON.parse(localStorage.getItem('nf_preview_templates') || '{}'); } catch { return {}; }
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 const $ = id => document.getElementById(id);
 
 async function init() {
@@ -13,6 +27,11 @@ async function init() {
 
   $('agenteSelect').innerHTML = cfg.agentes
     .map(a => `<option value="${a.id}">${a.nome}</option>`)
+    .join('');
+
+  dialogCatalog = cfg.dialogos || [];
+  $('dialogoSelect').innerHTML = dialogCatalog
+    .map(d => `<option value="${d.id}">${d.label}</option>`)
     .join('');
 
   updateAuthUI(cfg.auth);
@@ -82,6 +101,7 @@ function updateAuthUI(auth) {
     $('loginGate').classList.add('hidden');
     $('appShell').classList.remove('hidden');
     $('authLabel').textContent = auth.userEmail;
+    refreshPbiStatus();
     loadHistoryAndDashboard();
   } else {
     $('loginGate').classList.remove('hidden');
@@ -165,8 +185,114 @@ function render() {
       </li>`;
   }).join('');
 
+  renderReviewPanel();
   if (currentTab !== 'dashboard') renderTable(all);
+
 }
+
+function formatarMensagemPreview(dialogId, item) {
+  const customMap = getCustomPreviewTemplates();
+  const dlg = dialogCatalog.find(d => d.id === dialogId) || dialogCatalog[0];
+  const rawTpl = customMap[dialogId] || (dlg ? dlg.previewTemplate : 'Olá, *{nome}*! Fatura: *R$ {valor}* — {link}');
+
+  const vars = {
+    nome: item?.nome || 'Nome da Academia',
+    valor: item?.valor || '0,00',
+    multa: item?.valorMulta || '0,00',
+    data_cancelamento: item?.dataMulta || '—',
+    link: item?.linkPagamento || '(gerando link PIX...)'
+  };
+
+  const rendered = rawTpl.replace(/\{(nome|valor|multa|data_cancelamento|link)\}/g, (_, k) => vars[k]);
+  return escapeHtml(rendered).replace(/\*([^*]+)\*/g, '<strong>$1</strong>');
+}
+
+function renderReviewPanel() {
+  const panel = $('reviewPanel');
+  const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
+
+  if (!pendingSheet || currentTab === 'dashboard') {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  panel.classList.remove('hidden');
+
+  const sheetItems = snapshot.items.filter(i => i.sheetId === pendingSheet.id);
+  const prontos = sheetItems.filter(i => i.status === 'na_fila');
+  const duplicados = sheetItems.filter(i => i.status === 'duplicado').length;
+  const semFatura = sheetItems.filter(i => i.status === 'sem_fatura').length;
+  const erros = sheetItems.filter(i => i.status === 'erro').length;
+
+  $('reviewSheetTitle').textContent = `${pendingSheet.fileName} • Template: ${pendingSheet.dialogLabel}`;
+  $('reviewSummaryText').textContent =
+    `Filtro: ${pendingSheet.filtro} • ${prontos.length} prontos para envio` +
+    (duplicados ? ` • ${duplicados} duplicados ignorados` : '') +
+    (semFatura ? ` • ${semFatura} sem fatura` : '') +
+    (erros ? ` • ${erros} com erro` : '');
+
+  const btnConfirm = $('btnReviewConfirm');
+  if (pendingSheet.status === 'preparando') {
+    btnConfirm.disabled = true;
+    btnConfirm.textContent = `Preparando dados (${pendingSheet.preparedCount}/${pendingSheet.total})...`;
+  } else {
+    btnConfirm.disabled = prontos.length === 0;
+    btnConfirm.textContent = `Confirmar e Disparar (${prontos.length})`;
+  }
+
+  btnConfirm.onclick = () => approveSheet(pendingSheet.id);
+  $('btnReviewDiscard').onclick = () => discardSheet(pendingSheet.id);
+
+  const candidateList = prontos.length ? prontos : sheetItems;
+  if (!candidateList.length) return;
+
+  if (!selectedPreviewItemId || !candidateList.some(i => i.id === selectedPreviewItemId)) {
+    selectedPreviewItemId = candidateList[0].id;
+  }
+
+  $('previewClientSelect').innerHTML = candidateList
+    .map(i => `<option value="${i.id}" ${i.id === selectedPreviewItemId ? 'selected' : ''}>${escapeHtml(i.nome)} (ID ${i.idCadastro})</option>`)
+    .join('');
+
+  const itemAtual = candidateList.find(i => i.id === selectedPreviewItemId) || candidateList[0];
+  $('whatsappPreviewBubble').innerHTML = formatarMensagemPreview(pendingSheet.dialogId, itemAtual);
+
+  $('previewFieldsBox').innerHTML = `
+    <div><span class="sub">Template ID:</span> <span class="mono">${escapeHtml(pendingSheet.dialogLabel)}</span></div>
+    <div><span class="sub">Valor_da_fatura_em_aberto:</span> <strong class="mono">R$ ${escapeHtml(itemAtual.valor || '0,00')}</strong></div>
+    <div><span class="sub">valor_multa_retencao:</span> <strong class="mono" style="color:#FBBF24;">R$ ${escapeHtml(itemAtual.valorMulta || 'calculando...')}</strong></div>
+    <div><span class="sub">data_cancelamento_automatico:</span> <strong class="mono">${escapeHtml(itemAtual.dataMulta || 'Não informada')}</strong></div>
+    <div><span class="sub">link_pagamento_retencao:</span> <span class="mono" style="font-size:11px; color:#6EE7B7;">${escapeHtml(itemAtual.linkPagamento || 'Gerando...')}</span></div>
+  `;
+}
+
+$('previewClientSelect').addEventListener('change', e => {
+  selectedPreviewItemId = e.target.value;
+  renderReviewPanel();
+});
+
+$('btnEditPreviewTpl').addEventListener('click', () => {
+  const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
+  if (!pendingSheet) return;
+  const customMap = getCustomPreviewTemplates();
+  const dlg = dialogCatalog.find(d => d.id === pendingSheet.dialogId) || dialogCatalog[0];
+  const atual = customMap[pendingSheet.dialogId] || (dlg ? dlg.previewTemplate : '');
+  const novo = prompt(
+    'Cole ou edite o texto da mensagem para visualização (use {nome}, {valor}, {multa}, {data_cancelamento}, {link}):',
+    atual
+  );
+  if (novo !== null) {
+    customMap[pendingSheet.dialogId] = novo;
+    localStorage.setItem('nf_preview_templates', JSON.stringify(customMap));
+    renderReviewPanel();
+  }
+});
+
+window.selectPreviewItem = itemId => {
+  selectedPreviewItemId = itemId;
+  renderReviewPanel();
+  $('reviewPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+};
 
 function renderTable(allItems) {
   const items = allItems.filter(i => {
@@ -188,11 +314,15 @@ function renderTable(allItems) {
       : null;
 
     if (item.status === 'preparando') {
-      detalhe = '<span class="sub">Gerando link de pagamento...</span>';
+      detalhe = `<span class="sub">Buscando cadastro, link e multa (${item.dialogLabel || ''})...</span>`;
     } else if (item.status === 'na_fila') {
-      detalhe = item.linkPagamento
-        ? `<a class="ok-text" href="${item.linkPagamento}" target="_blank">Link gerado ✓</a>`
-        : '<span class="sub">Na fila</span>';
+      detalhe = `
+        <div>
+          <span style="font-size:11px; color:#C4B5FD; font-weight:600;">${item.dialogLabel || ''}</span>
+          ${item.linkPagamento ? ` • <a class="ok-text" href="${item.linkPagamento}" target="_blank">Link PIX ✓</a>` : ''}
+        </div>
+        <div class="sub">Multa: <strong>R$ ${item.valorMulta || '0,00'}</strong> • Canc.: <strong>${item.dataMulta || '—'}</strong></div>`;
+      acoes = `<button class="btn-sm btn-retry" onclick="selectPreviewItem('${item.id}')">Prévia</button>`;
     } else if (item.status === 'processando') {
       detalhe = '<span class="ok-text">Disparando no ChatGuru...</span>';
     } else if (item.status === 'enviado') {
@@ -363,8 +493,11 @@ $('fileInput').addEventListener('change', e => {
 });
 
 $('filtroSelect').addEventListener('change', e => {
-  const isBloqueado = e.target.value === 'bloqueado';
-  $('dialogoSelect').disabled = isBloqueado;
+  const filtro = e.target.value;
+  const sugerido = dialogCatalog.find(d => d.filtroSugerido === filtro);
+  if (sugerido) {
+    $('dialogoSelect').value = sugerido.id;
+  }
 });
 
 $('uploadForm').addEventListener('submit', async e => {
@@ -381,6 +514,7 @@ $('uploadForm').addEventListener('submit', async e => {
   fd.append('dataCancelamentoInicio', $('dataCancelamentoInicio').value || '');
   fd.append('dataCancelamentoFim', $('dataCancelamentoFim').value || '');
   fd.append('lote', $('loteInput').value || 0);
+  fd.append('dialogId', $('dialogoSelect').value);
 
   const res = await fetch('/api/upload', { method: 'POST', body: fd });
   const data = await res.json();
@@ -465,6 +599,89 @@ $('globalSearch').addEventListener('input', e => {
       : '<div class="search-item">Nenhum registro encontrado.</div>';
     box.classList.remove('hidden');
   }, 300);
+});
+
+async function refreshPbiStatus() {
+  const res = await fetch('/api/powerbi/status');
+  const data = await res.json();
+  const pill = $('pbiPill');
+  const text = $('pbiText');
+  const box = $('pbiDeviceBox');
+
+  if (data.authenticated) {
+    pill.classList.add('connected');
+    text.textContent = `BI: ${data.userEmail || 'Conectado'}`;
+    box.classList.add('hidden');
+  } else {
+    pill.classList.remove('connected');
+    text.textContent = 'Conectar Power BI';
+    if (data.pendingDeviceCode) {
+      $('pbiVerifyLink').href = data.pendingDeviceCode.verificationUri;
+      $('pbiUserCode').textContent = data.pendingDeviceCode.userCode;
+      box.classList.remove('hidden');
+    } else {
+      box.classList.add('hidden');
+    }
+  }
+}
+
+$('pbiPill').addEventListener('click', async () => {
+  const res = await fetch('/api/powerbi/status');
+  const data = await res.json();
+  if (data.authenticated) {
+    if (confirm(`Deseja desconectar a conta Power BI (${data.userEmail})?`)) {
+      await fetch('/api/powerbi/logout', { method: 'POST' });
+      await refreshPbiStatus();
+    }
+    return;
+  }
+
+  const startRes = await fetch('/api/powerbi/device-login', { method: 'POST' });
+  const startData = await startRes.json();
+  if (!startRes.ok) return alert(startData.error || 'Erro ao iniciar login Power BI');
+
+  $('pbiVerifyLink').href = startData.verificationUri;
+  $('pbiUserCode').textContent = startData.userCode;
+  $('pbiDeviceBox').classList.remove('hidden');
+
+  const poll = setInterval(async () => {
+    const st = await (await fetch('/api/powerbi/status')).json();
+    if (st.authenticated || !st.pendingDeviceCode) {
+      clearInterval(poll);
+      await refreshPbiStatus();
+    }
+  }, 3000);
+});
+
+$('btnPuxarBi').addEventListener('click', async () => {
+  const btn = $('btnPuxarBi');
+  btn.disabled = true;
+  btn.textContent = 'Consultando Power BI...';
+
+  try {
+    const res = await fetch('/api/powerbi/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filtro: $('filtroSelect').value,
+        dataCancelamentoInicio: $('dataCancelamentoInicio').value || '',
+        dataCancelamentoFim: $('dataCancelamentoFim').value || '',
+        agenteId: $('agenteSelect').value,
+        modoDialogo: $('dialogoSelect').value,
+        dialogId: $('dialogoSelect').value,
+        tag: $('tagInput').value,
+        lote: $('loteInput').value || 0
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao puxar dados do Power BI');
+    alert(`Power BI sincronizado: ${data.total} clientes enviados para preparação.`);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Puxar do Power BI';
+  }
 });
 
 document.addEventListener('click', e => {
