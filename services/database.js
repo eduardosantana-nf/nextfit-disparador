@@ -422,17 +422,48 @@ async function saveLog(entry) {
 async function getPendingPaymentChecks(batchId = null) {
   if (pool) {
     const res = await pool.query(
-      `SELECT id, id_cadastro, fatura_id, nome, telefone, valor_num, enviado_em
-       FROM dispatch_logs
-       WHERE (status = 'enviado' OR status IS NULL)
-         AND (pago IS NULL OR pago = FALSE)
-         AND id_cadastro IS NOT NULL
-         AND id_cadastro <> ''
-         AND (
-           $1::varchar IS NULL
-           OR COALESCE(batch_id, 'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')) = $1
-         )
-       ORDER BY enviado_em DESC`,
+      `WITH com_chave AS (
+         SELECT
+           id,
+           id_cadastro,
+           fatura_id,
+           nome,
+           telefone,
+           valor_num,
+           enviado_em,
+           COALESCE(pago, FALSE) AS pago,
+           COALESCE(
+             batch_id,
+             'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')
+           ) AS cohort_id,
+           COALESCE(
+             NULLIF(fatura_id, ''),
+             NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
+           ) AS chave_fatura
+         FROM dispatch_logs
+         WHERE (status = 'enviado' OR status IS NULL)
+           AND id_cadastro IS NOT NULL
+           AND id_cadastro <> ''
+       ),
+       faturas_ja_pagas AS (
+         SELECT DISTINCT chave_fatura
+         FROM com_chave
+         WHERE pago = TRUE
+       )
+       SELECT
+         MAX(c.id) AS id,
+         MAX(c.id_cadastro) AS id_cadastro,
+         MAX(c.fatura_id) AS fatura_id,
+         MAX(c.nome) AS nome,
+         MAX(c.telefone) AS telefone,
+         MAX(c.valor_num) AS valor_num,
+         MIN(c.enviado_em) AS enviado_em
+       FROM com_chave c
+       WHERE c.pago = FALSE
+         AND c.chave_fatura NOT IN (SELECT chave_fatura FROM faturas_ja_pagas)
+         AND ($1::varchar IS NULL OR c.cohort_id = $1)
+       GROUP BY c.chave_fatura
+       ORDER BY MAX(c.enviado_em) DESC`,
       [batchId || null]
     );
     return res.rows;

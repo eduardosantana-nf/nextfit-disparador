@@ -347,7 +347,7 @@ function connectSSE() {
           `Aplicando tags no ChatGuru: ${p.current} de ${p.total} contatos... (${p.pagosAtualizados || 0} Pago • ${p.inadimplentesAtualizados || 0} Inadimplente)`;
       } else {
         $('syncProgressLabel').textContent =
-          `Verificando ${p.current} de ${p.total} disparos... (${p.novosRecuperados} recuperados)`;
+          `Verificando ${p.current} de ${p.total} faturas em aberto... (${p.novosRecuperados} pagas)`;
       }
     } else {
       $('syncProgressFill').style.width = '100%';
