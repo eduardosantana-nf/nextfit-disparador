@@ -5,7 +5,6 @@ let snapshot = { status: 'idle', items: [], counts: {}, sheets: [], activeSheet:
 let dbHistory = [];
 let dailyChartInstance = null;
 let statusChartInstance = null;
-let currentPeriod = 'all';
 
 let dialogCatalog = [];
 let selectedPreviewItemId = null;
@@ -308,10 +307,6 @@ function connectSSE() {
 
 async function loadHistoryAndDashboard() {
   try {
-    const [histRes, dashRes] = await Promise.all([
-      fetch('/api/history'),
-      fetch(`/api/dashboard?period=${currentPeriod}`)
-    ]);
     const dashUrl = `/api/dashboard?period=${currentPeriod}${currentBatchFilter ? `&batchId=${encodeURIComponent(currentBatchFilter)}` : ''}`;
     const [histRes, dashRes] = await Promise.all([
       fetch('/api/history'),
