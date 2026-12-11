@@ -324,85 +324,6 @@
             <button id="btnRefreshCohort" class="btn-secondary">Atualizar Cohort</button>
           </div>
 
-          <div id="coachingView" class="dashboard-wrap hidden">
-          <div class="view-toolbar">
-            <div>
-              <h2 class="section-heading">Coaching &amp; Auditoria IA de Retenção</h2>
-              <div class="sub">Central de conhecimento alimentada pelo Gabriel Rocha e auditoria evolutiva por agente (textos + áudios).</div>
-            </div>
-            <div class="toolbar-group">
-              <button type="button" id="btnAddAgentModal" class="btn-secondary">+ Agente</button>
-              <button type="button" id="btnOpenGeminiKey" class="btn-secondary">API Gemini</button>
-              <button type="button" id="btnUpdateKnowledge" class="btn-primary" style="width:auto; padding:8px 16px;">Atualizar Conhecimento</button>
-            </div>
-          </div>
-
-          <div id="geminiKeyBanner" class="review-panel hidden" style="border-radius:12px; border:1px solid rgba(139,92,246,0.35); margin-bottom:16px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-              <div>
-                <strong style="font-size:13.5px; color:#fff;">Chave Gratuita do Google Gemini</strong>
-                <div class="sub">Gere sua chave grátis em <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#C4B5FD; text-decoration:underline;">aistudio.google.com/apikey</a> e cole ao lado.</div>
-              </div>
-              <div class="toolbar-group">
-                <input type="password" id="geminiApiKeyInput" class="toolbar-input mono" placeholder="AIzaSy..." style="min-width:260px;" />
-                <button type="button" id="btnSaveGeminiKey" class="btn-primary" style="width:auto; padding:8px 16px;">Salvar Chave</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="aiProgressBox" class="sync-progress hidden">
-            <div class="sync-progress-header">
-              <span id="aiProgressLabel">Processando conversas...</span>
-              <strong id="aiProgressPct" class="mono">0%</strong>
-            </div>
-            <div class="sync-progress-track">
-              <div id="aiProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
-            </div>
-          </div>
-
-          <div class="coaching-grid">
-            <!-- Coluna 1: Central de Conhecimento (Gabriel Rocha) -->
-            <div class="chart-card">
-              <div style="margin-bottom:12px;">
-                <span class="review-badge">CENTRAL DE CONHECIMENTO • GABRIEL ROCHA</span>
-                <h3 style="margin-top:8px; margin-bottom:2px;">Playbook de Reversão</h3>
-                <div id="kbMetaSub" class="sub">Nenhuma base treinada ainda.</div>
-              </div>
-
-              <div id="kbContentBox" class="kb-box">
-                <div class="empty" style="padding:28px 12px;">Clique em <strong>Atualizar Conhecimento</strong> no topo para a IA estudar os chats e áudios do Gabriel Rocha.</div>
-              </div>
-            </div>
-
-            <!-- Coluna 2: Auditoria por Agente -->
-            <div class="chart-card">
-              <div style="margin-bottom:12px;">
-                <span class="review-badge" style="background:rgba(16,185,129,0.16); color:#6EE7B7; border-color:rgba(16,185,129,0.4);">AUDITORIA POR AGENTE</span>
-                <h3 style="margin-top:8px; margin-bottom:2px;">Comparar Agente com a Central</h3>
-                <div class="sub">Selecione um agente para ver seu histórico de análises, evolução e rodar uma nova auditoria.</div>
-              </div>
-
-              <div class="toolbar-group" style="margin-bottom:12px;">
-                <select id="auditAgentSelect" class="toolbar-select" style="flex:1; min-width:190px;">
-                  <option value="">Selecione um agente...</option>
-                </select>
-                <select id="auditSampleCount" class="toolbar-select" style="width:115px;">
-                  <option value="10">10 chats</option>
-                  <option value="15" selected>15 chats</option>
-                  <option value="20">20 chats</option>
-                </select>
-                <button type="button" id="btnRunAudit" class="btn-primary" style="width:auto; padding:8px 16px;">Analisar Agente</button>
-              </div>
-
-              <div id="auditHistoryBar" class="toolbar-group" style="margin-bottom:14px;"></div>
-
-              <div id="auditResultBox">
-                <div class="empty" style="padding:28px 12px;">Selecione um agente acima para filtrar suas auditorias anteriores ou iniciar uma nova análise.</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
           <div class="kpi-grid kpi-grid-4">
             <div class="kpi-card">
               <span>Lotes Disparados</span>
@@ -488,6 +409,85 @@
                 </thead>
                 <tbody id="cohortClientsBody"></tbody>
               </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="coachingView" class="dashboard-wrap hidden">
+          <div class="view-toolbar">
+            <div>
+              <h2 class="section-heading">Coaching &amp; Auditoria IA de Retenção</h2>
+              <div class="sub">Central de conhecimento alimentada pelo Gabriel Rocha e auditoria evolutiva por agente (textos + áudios).</div>
+            </div>
+            <div class="toolbar-group">
+              <button type="button" id="btnAddAgentModal" class="btn-secondary">+ Agente</button>
+              <button type="button" id="btnOpenGeminiKey" class="btn-secondary">API Gemini</button>
+              <button type="button" id="btnUpdateKnowledge" class="btn-primary" style="width:auto; padding:8px 16px;">Atualizar Conhecimento</button>
+            </div>
+          </div>
+
+          <div id="geminiKeyBanner" class="review-panel hidden" style="border-radius:12px; border:1px solid rgba(139,92,246,0.35); margin-bottom:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+              <div>
+                <strong style="font-size:13.5px; color:#fff;">Chave Gratuita do Google Gemini</strong>
+                <div class="sub">Gere sua chave grátis em <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#C4B5FD; text-decoration:underline;">aistudio.google.com/apikey</a> e cole ao lado.</div>
+              </div>
+              <div class="toolbar-group">
+                <input type="password" id="geminiApiKeyInput" class="toolbar-input mono" placeholder="AIzaSy..." style="min-width:260px;" />
+                <button type="button" id="btnSaveGeminiKey" class="btn-primary" style="width:auto; padding:8px 16px;">Salvar Chave</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="aiProgressBox" class="sync-progress hidden">
+            <div class="sync-progress-header">
+              <span id="aiProgressLabel">Processando conversas...</span>
+              <strong id="aiProgressPct" class="mono">0%</strong>
+            </div>
+            <div class="sync-progress-track">
+              <div id="aiProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <div class="coaching-grid">
+            <!-- Coluna 1: Central de Conhecimento (Gabriel Rocha) -->
+            <div class="chart-card">
+              <div style="margin-bottom:12px;">
+                <span class="review-badge">CENTRAL DE CONHECIMENTO • GABRIEL ROCHA</span>
+                <h3 style="margin-top:8px; margin-bottom:2px;">Playbook de Reversão</h3>
+                <div id="kbMetaSub" class="sub">Nenhuma base treinada ainda.</div>
+              </div>
+
+              <div id="kbContentBox" class="kb-box">
+                <div class="empty" style="padding:28px 12px;">Clique em <strong>Atualizar Conhecimento</strong> no topo para a IA estudar os chats e áudios do Gabriel Rocha.</div>
+              </div>
+            </div>
+
+            <!-- Coluna 2: Auditoria por Agente -->
+            <div class="chart-card">
+              <div style="margin-bottom:12px;">
+                <span class="review-badge" style="background:rgba(16,185,129,0.16); color:#6EE7B7; border-color:rgba(16,185,129,0.4);">AUDITORIA POR AGENTE</span>
+                <h3 style="margin-top:8px; margin-bottom:2px;">Comparar Agente com a Central</h3>
+                <div class="sub">Selecione um agente para ver seu histórico de análises, evolução e rodar uma nova auditoria.</div>
+              </div>
+
+              <div class="toolbar-group" style="margin-bottom:12px;">
+                <select id="auditAgentSelect" class="toolbar-select" style="flex:1; min-width:190px;">
+                  <option value="">Selecione um agente...</option>
+                </select>
+                <select id="auditSampleCount" class="toolbar-select" style="width:115px;">
+                  <option value="10">10 chats</option>
+                  <option value="15" selected>15 chats</option>
+                  <option value="20">20 chats</option>
+                </select>
+                <button type="button" id="btnRunAudit" class="btn-primary" style="width:auto; padding:8px 16px;">Analisar Agente</button>
+              </div>
+
+              <div id="auditHistoryBar" class="toolbar-group" style="margin-bottom:14px;"></div>
+
+              <div id="auditResultBox">
+                <div class="empty" style="padding:28px 12px;">Selecione um agente acima para filtrar suas auditorias anteriores ou iniciar uma nova análise.</div>
+              </div>
             </div>
           </div>
         </div>

@@ -354,6 +354,8 @@ function connectSSE() {
       $('syncProgressPct').textContent = '100%';
       setTimeout(() => box.classList.add('hidden'), 1200);
     }
+  });
+
   evt.addEventListener('ai_progress', e => {
     const p = JSON.parse(e.data);
     const box = $('aiProgressBox');
@@ -545,7 +547,7 @@ function render() {
   }).join('');
 
   renderReviewPanel();
-  if (currentTab !== 'dashboard' && currentTab !== 'cohort') renderTable(all);
+  if (currentTab !== 'dashboard' && currentTab !== 'cohort' || currentTab !== 'coaching') renderTable(all);
 
 }
 
@@ -570,7 +572,7 @@ function renderReviewPanel() {
   const panel = $('reviewPanel');
   const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
 
-  if (!pendingSheet || currentTab === 'dashboard' || currentTab === 'cohort') {
+  if (!pendingSheet || currentTab === 'dashboard' || currentTab === 'cohort' || currentTab !== 'coaching') {
     panel.classList.add('hidden');
     return;
   }
