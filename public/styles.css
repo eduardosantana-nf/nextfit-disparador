@@ -361,3 +361,25 @@ tr:hover td { background: rgba(255,255,255,0.02); }
   border-radius: 99px;
   transition: width 0.2s ease;
 }
+
+/* Tabela com cabeçalho fixo e seleção de lote no Cohort */
+.sticky-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-panel);
+  z-index: 2;
+  box-shadow: 0 1px 0 var(--border);
+}
+
+tr.cohort-row {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+tr.cohort-row.active td {
+  background: rgba(124, 58, 237, 0.18);
+}
+
+tr.cohort-row.active td:first-child {
+  box-shadow: inset 3px 0 0 var(--purple-bright);
+}

@@ -332,7 +332,28 @@
             </div>
           </div>
 
-          <div class="table-wrap" style="border:1px solid var(--border); border-radius:10px; margin-bottom:18px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1;">
+              <input
+                type="text"
+                id="cohortSearchInput"
+                placeholder="Buscar lote ou data (ex: 11/12, Bloqueado)..."
+                style="background:var(--bg-base); color:var(--text-main); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:12px; min-width:230px;"
+              />
+              <select
+                id="cohortTemplateFilter"
+                style="background:var(--bg-base); color:var(--text-main); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:12px; max-width:260px;"
+              >
+                <option value="">Todos os templates</option>
+              </select>
+              <span id="cohortCountLabel" class="sub" style="margin-left:4px;"></span>
+            </div>
+            <button type="button" id="btnToggleCohortExpand" class="btn-secondary" style="padding:6px 12px; font-size:12px;">
+              Expandir tabela
+            </button>
+          </div>
+
+          <div id="cohortTableWrap" class="table-wrap sticky-table" style="border:1px solid var(--border); border-radius:10px; margin-bottom:18px; max-height:285px; overflow-y:auto;">
             <table>
               <thead>
                 <tr>

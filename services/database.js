@@ -71,7 +71,7 @@ async function getCohortStats() {
     FROM base
     GROUP BY cohort_id
     ORDER BY MIN(enviado_em) DESC
-    LIMIT 60
+    LIMIT 250
   `);
 
   const summaryRes = await pool.query(`
@@ -702,7 +702,7 @@ async function getDashboardStats(period = 'all', batchId = null) {
       WHERE l.status = 'enviado' OR l.status IS NULL
       GROUP BY 1
       ORDER BY MIN(l.enviado_em) DESC
-      LIMIT 60
+      LIMIT 250
     `);
 
     return {

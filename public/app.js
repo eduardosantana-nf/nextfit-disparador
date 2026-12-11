@@ -23,6 +23,59 @@ function cohortCellHtml(count, total) {
   return `<span style="display:inline-block; background:rgba(16,185,129,${alpha}); color:#ECFDF5; padding:3px 7px; border-radius:5px; font-weight:600; font-size:12px;">${count} <span style="opacity:0.75; font-size:11px;">(${pct}%)</span></span>`;
 }
 
+let cohortTableExpanded = false;
+
+function renderCohortTable() {
+  const termo = ($('cohortSearchInput')?.value || '').trim().toLowerCase();
+  const tplFiltro = $('cohortTemplateFilter')?.value || '';
+
+  const filtrados = cohortListCache.filter(c => {
+    if (tplFiltro && c.template_label !== tplFiltro) return false;
+    if (!termo) return true;
+    const dataFmt = c.iniciado_em
+      ? new Date(c.iniciado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+      : '';
+    const texto = `${c.cohort_nome || ''} ${c.template_label || ''} ${c.filtro || ''} ${dataFmt}`.toLowerCase();
+    return texto.includes(termo);
+  });
+
+  if ($('cohortCountLabel')) {
+    $('cohortCountLabel').textContent = filtrados.length === cohortListCache.length
+      ? `${cohortListCache.length} lotes`
+      : `Exibindo ${filtrados.length} de ${cohortListCache.length} lotes`;
+  }
+
+  if (!filtrados.length) {
+    $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote encontrado para esse filtro.</td></tr>`;
+    return;
+  }
+
+  $('cohortTableBody').innerHTML = filtrados.map(c => {
+    const disp = c.disparados || 0;
+    const pagos = c.total_pagos || 0;
+    const pctTotal = disp > 0 ? ((pagos / disp) * 100).toFixed(1) : '0.0';
+    const dataFmt = c.iniciado_em ? new Date(c.iniciado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
+    const isSelected = c.cohort_id === selectedCohortId;
+
+    return `
+      <tr class="cohort-row ${isSelected ? 'active' : ''}" onclick="openCohortDetail('${c.cohort_id}')">
+        <td>
+          <strong>${escapeHtml(c.cohort_nome)}</strong>
+          <div class="sub">${dataFmt}${c.filtro && c.filtro !== '—' ? ` • ${escapeHtml(c.filtro)}` : ''}</div>
+        </td>
+        <td style="font-size:12px; color:#DDD6FE;">${escapeHtml(c.template_label)}</td>
+        <td class="mono"><strong>${disp}</strong></td>
+        <td class="mono">${cohortCellHtml(c.d0, disp)}</td>
+        <td class="mono">${cohortCellHtml(c.d1_3, disp)}</td>
+        <td class="mono">${cohortCellHtml(c.d4_7, disp)}</td>
+        <td class="mono">${cohortCellHtml(c.d8_14, disp)}</td>
+        <td class="mono">${cohortCellHtml(c.d15_30, disp)}</td>
+        <td class="mono" style="color:#10B981;"><strong>${pagos}/${disp} (${pctTotal}%)</strong></td>
+        <td class="mono" style="color:#10B981;">${(c.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+      </tr>`;
+  }).join('');
+}
+
 async function loadCohortData() {
   try {
     const res = await fetch('/api/cohort');
@@ -43,48 +96,47 @@ async function loadCohortData() {
     $('cohortKpiPagos').textContent = `${totalPagos} (${pctGeral}%)`;
     $('cohortKpiValor').textContent = totalVal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
+    const tplSelect = $('cohortTemplateFilter');
+    if (tplSelect) {
+      const atual = tplSelect.value;
+      const templatesUnicos = [...new Set(cohortListCache.map(c => c.template_label).filter(Boolean))];
+      tplSelect.innerHTML = [
+        `<option value="">Todos os templates</option>`,
+        ...templatesUnicos.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`)
+      ].join('');
+      tplSelect.value = templatesUnicos.includes(atual) ? atual : '';
+    }
+
     if (!cohortListCache.length) {
       $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote disparado registrado ainda.</td></tr>`;
       $('cohortDetailCard').classList.add('hidden');
+      if ($('cohortCountLabel')) $('cohortCountLabel').textContent = '0 lotes';
       return;
     }
-
-    $('cohortTableBody').innerHTML = cohortListCache.map(c => {
-      const disp = c.disparados || 0;
-      const pagos = c.total_pagos || 0;
-      const pctTotal = disp > 0 ? ((pagos / disp) * 100).toFixed(1) : '0.0';
-      const dataFmt = c.iniciado_em ? new Date(c.iniciado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
-      const activeStyle = c.cohort_id === selectedCohortId ? 'background:rgba(124,58,237,0.18);' : '';
-
-      return `
-        <tr style="cursor:pointer; ${activeStyle}" onclick="openCohortDetail('${c.cohort_id}')">
-          <td>
-            <strong>${escapeHtml(c.cohort_nome)}</strong>
-            <div class="sub">${dataFmt}${c.filtro && c.filtro !== '—' ? ` • ${escapeHtml(c.filtro)}` : ''}</div>
-          </td>
-          <td style="font-size:12px; color:#DDD6FE;">${escapeHtml(c.template_label)}</td>
-          <td class="mono"><strong>${disp}</strong></td>
-          <td class="mono">${cohortCellHtml(c.d0, disp)}</td>
-          <td class="mono">${cohortCellHtml(c.d1_3, disp)}</td>
-          <td class="mono">${cohortCellHtml(c.d4_7, disp)}</td>
-          <td class="mono">${cohortCellHtml(c.d8_14, disp)}</td>
-          <td class="mono">${cohortCellHtml(c.d15_30, disp)}</td>
-          <td class="mono" style="color:#10B981;"><strong>${pagos}/${disp} (${pctTotal}%)</strong></td>
-          <td class="mono" style="color:#10B981;">${(c.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-        </tr>`;
-    }).join('');
 
     const targetId = selectedCohortId && cohortListCache.some(c => c.cohort_id === selectedCohortId)
       ? selectedCohortId
       : cohortListCache[0].cohort_id;
+
+    selectedCohortId = targetId;
+    renderCohortTable();
     await openCohortDetail(targetId);
   } catch (err) {
     console.error('Erro ao carregar cohort:', err);
   }
 }
 
+$('cohortSearchInput').addEventListener('input', () => renderCohortTable());
+$('cohortTemplateFilter').addEventListener('change', () => renderCohortTable());
+$('btnToggleCohortExpand').addEventListener('click', () => {
+  cohortTableExpanded = !cohortTableExpanded;
+  $('cohortTableWrap').style.maxHeight = cohortTableExpanded ? '620px' : '285px';
+  $('btnToggleCohortExpand').textContent = cohortTableExpanded ? 'Compactar tabela' : 'Expandir tabela';
+});
+
 window.openCohortDetail = async cohortId => {
   selectedCohortId = cohortId;
+  renderCohortTable();
   const meta = cohortListCache.find(c => c.cohort_id === cohortId);
   const res = await fetch(`/api/cohort/${encodeURIComponent(cohortId)}`);
   if (!res.ok) return;
