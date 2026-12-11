@@ -3,6 +3,7 @@ const db = require('./database');
 
 const CG_BASE = 'https://s22.chatguru.app';
 const SESSION_KEY = 'chatguru_web_session';
+const BROWSER_SESSION_KEY = 'chatguru_browser_session';
 const AGENTS_REGISTRY_KEY = 'chatguru_agents_registry';
 
 const BROWSER_UA =
@@ -41,6 +42,21 @@ let cgState = {
   userEmail: null,
   expiresAt: 0
 };
+
+let pending2fa = null;
+
+async function getPersistentBrowserSession() {
+  const saved = await db.getNamedAuthSession(BROWSER_SESSION_KEY);
+  if (saved && saved.accessToken) return saved.accessToken;
+
+  const generated = crypto.randomUUID();
+  await db.saveNamedAuthSession(BROWSER_SESSION_KEY, {
+    accessToken: generated,
+    userEmail: 'browser_session_uuid',
+    expiresAt: 0
+  });
+  return generated;
+}
 
 function parseCookieStringToMap(raw) {
   const jar = new Map();
@@ -90,7 +106,7 @@ function mergeResponseCookies(res, jar) {
   }
 }
 
-function extractFormInputs(html) {
+function extractFormInputs(html, persistentBrowserSession) {
   const fields = {};
   const inputRegex = /<input\b[^>]*>/gi;
   let match;
@@ -106,10 +122,60 @@ function extractFormInputs(html) {
       fields[nameM[1]] = valM ? valM[1] : '';
     }
   }
-  if (!fields.browser_session) {
-    fields.browser_session = crypto.randomUUID();
-  }
+  fields.browser_session = persistentBrowserSession;
   return fields;
+}
+
+function extract2faFormDetails(html, pageUrl, persistentBrowserSession) {
+  const formMatch = html.match(/<form\b[^>]*>/i);
+  const actionM = formMatch ? formMatch[0].match(/\baction=["']?([^"'\s>]+)["']?/i) : null;
+  const postUrl = actionM && actionM[1]
+    ? new URL(actionM[1], pageUrl).toString()
+    : pageUrl;
+
+  const hiddenFields = { browser_session: persistentBrowserSession };
+  const visibleInputs = [];
+  const inputRegex = /<input\b[^>]*>/gi;
+  let match;
+
+  while ((match = inputRegex.exec(html)) !== null) {
+    const tag = match[0];
+    const typeM = tag.match(/\btype=["']?([^"'\s>]+)["']?/i);
+    const type = typeM ? typeM[1].toLowerCase() : 'text';
+    const nameM = tag.match(/\bname=["']?([^"'\s>]+)["']?/i);
+    const valM = tag.match(/\bvalue=["']([^"']*)["']/i);
+    if (!nameM || !nameM[1]) continue;
+
+    const name = nameM[1];
+    const val = valM ? valM[1] : '';
+
+    if (type === 'hidden') {
+      hiddenFields[name] = val;
+    } else if (type === 'checkbox') {
+      hiddenFields[name] = val || 'on';
+    } else if (!['submit', 'button', 'image', 'reset', 'file'].includes(type)) {
+      visibleInputs.push(name);
+    }
+  }
+
+  const codeFieldName =
+    visibleInputs.find(n => /code|token|otp|2fa|pin|verif|auth/i.test(n)) ||
+    visibleInputs[0] ||
+    'code';
+
+  const msgMatch = html.match(/<(?:p|label|small|div)[^>]*>([^<]{10,220}(?:código|token|verificação|e-mail|email|autenticador|2fa)[^<]{0,220})<\/(?:p|label|small|div)>/i);
+  const hint = msgMatch
+    ? msgMatch[1].replace(/\s+/g, ' ').trim()
+    : 'Digite o código de verificação enviado pelo ChatGuru (verifique o e-mail da conta).';
+
+  return { postUrl, hiddenFields, visibleInputs, codeFieldName, hint };
+}
+
+function extractAlertText(html) {
+  const alertMatch = html.match(/<div[^>]*class=["'][^"']*alert[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+  return alertMatch
+    ? alertMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    : '';
 }
 
 async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
@@ -118,7 +184,6 @@ async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
   let currentBody = options.body;
   let currentHeaders = { ...NAV_HEADERS, ...(options.headers || {}) };
   let lastRes = null;
-  const trace = [];
 
   for (let hop = 0; hop < 8; hop++) {
     const cookieStr = serializeJar(jar);
@@ -137,7 +202,6 @@ async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
 
     const isRedirect = [301, 302, 303, 307, 308].includes(res.status);
     const location = res.headers.get('location');
-    trace.push(`${res.status} ${new URL(currentUrl).pathname}${location ? ` -> ${location}` : ''}`);
 
     if (!isRedirect || !location) break;
 
@@ -150,7 +214,7 @@ async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
     currentBody = undefined;
   }
 
-  return { res: lastRes, finalUrl: currentUrl, jar, trace };
+  return { res: lastRes, finalUrl: currentUrl, jar };
 }
 
 async function initAuth() {
@@ -239,15 +303,64 @@ async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
     userEmail: label
   });
 
-  return getAuthStatus();
+  return { ok: true, status: getAuthStatus() };
 }
 
-async function loginChatGuru({ email, password, sessionCookie } = {}) {
+async function loginChatGuru({ email, password, twoFactorCode, sessionCookie } = {}) {
   if (sessionCookie && String(sessionCookie).trim()) {
+    pending2fa = null;
     const jar = parseCookieStringToMap(sessionCookie);
     return validateAndSaveJar(jar, email || 'Sessão ChatGuru');
   }
 
+  if (twoFactorCode && String(twoFactorCode).trim()) {
+    if (!pending2fa) {
+      throw new Error('A sessão de verificação 2FA expirou. Clique em Conectar novamente.');
+    }
+
+    const codeClean = String(twoFactorCode).trim();
+    const payloadObj = { ...pending2fa.hiddenFields };
+
+    if (pending2fa.visibleInputs.length >= 4 && pending2fa.visibleInputs.length === codeClean.length) {
+      pending2fa.visibleInputs.forEach((fieldName, idx) => {
+        payloadObj[fieldName] = codeClean[idx];
+      });
+    } else {
+      payloadObj[pending2fa.codeFieldName] = codeClean;
+    }
+
+    const encoded2fa = Object.entries(payloadObj)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
+
+    const { res: res2fa, finalUrl: urlAfter2fa } = await fetchFollowWithJar(
+      pending2fa.postUrl,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Origin': CG_BASE,
+          'Referer': pending2fa.pageUrl
+        },
+        body: encoded2fa.join('&')
+      },
+      pending2fa.jar
+    );
+
+    if (urlAfter2fa.includes('/login_2fa') || urlAfter2fa.includes('/login')) {
+      const respHtml = await res2fa.text().catch(() => '');
+      const alertText = extractAlertText(respHtml);
+      if (urlAfter2fa.includes('/login')) pending2fa = null;
+      throw new Error(alertText ? `ChatGuru: ${alertText}` : 'Código 2FA inválido ou expirado. Tente novamente.');
+    }
+
+    const finishedJar = pending2fa.jar;
+    const finishedEmail = pending2fa.email;
+    pending2fa = null;
+
+    return validateAndSaveJar(finishedJar, finishedEmail);
+  }
+
+  pending2fa = null;
   const targetEmail = String(email || '').trim();
   const targetPassword = String(password || '');
 
@@ -255,9 +368,9 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
     throw new Error('Informe e-mail e senha do ChatGuru (ou cole o cookie session).');
   }
 
+  const persistentBrowserSession = await getPersistentBrowserSession();
   const jar = new Map();
 
-  // 1. GET /login para capturar cookie inicial e todos os inputs do formulário
   const pageRes = await fetch(`${CG_BASE}/login`, {
     method: 'GET',
     headers: {
@@ -267,7 +380,7 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
   });
   mergeResponseCookies(pageRes, jar);
   const html = await pageRes.text();
-  const formFields = extractFormInputs(html);
+  const formFields = extractFormInputs(html, persistentBrowserSession);
 
   const encodedPairs = Object.entries({
     ...formFields,
@@ -275,8 +388,7 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
     password: targetPassword
   }).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
 
-  // 2. POST /login seguindo todos os redirecionamentos
-  const { res: finalRes, finalUrl, trace } = await fetchFollowWithJar(
+  const { res: finalRes, finalUrl } = await fetchFollowWithJar(
     `${CG_BASE}/login`,
     {
       method: 'POST',
@@ -290,27 +402,42 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
     jar
   );
 
+  if (finalUrl.includes('/login_2fa')) {
+    const html2fa = await finalRes.text();
+    const details = extract2faFormDetails(html2fa, finalUrl, persistentBrowserSession);
+    pending2fa = {
+      jar,
+      pageUrl: finalUrl,
+      postUrl: details.postUrl,
+      hiddenFields: details.hiddenFields,
+      visibleInputs: details.visibleInputs,
+      codeFieldName: details.codeFieldName,
+      email: targetEmail
+    };
+    return {
+      ok: false,
+      requires2fa: true,
+      hint: details.hint
+    };
+  }
+
   if (finalUrl.includes('/login')) {
     const respHtml = await finalRes.text().catch(() => '');
-    const alertMatch = respHtml.match(/<div[^>]*class=["'][^"']*alert[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
-    const alertText = alertMatch
-      ? alertMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-      : '';
+    const alertText = extractAlertText(respHtml);
     const hasCaptcha = /recaptcha|g-recaptcha|hcaptcha/i.test(respHtml);
 
-    if (alertText) {
-      throw new Error(`ChatGuru: ${alertText}`);
-    }
+    if (alertText) throw new Error(`ChatGuru: ${alertText}`);
     if (hasCaptcha) {
       throw new Error('O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo abaixo.');
     }
-    throw new Error(`Login não concluído no ChatGuru (${trace.join(' | ')}).`);
+    throw new Error('E-mail ou senha inválidos no ChatGuru.');
   }
 
   return validateAndSaveJar(jar, targetEmail);
 }
 
 async function logoutChatGuru() {
+  pending2fa = null;
   cgState = { cookieHeader: null, userEmail: null, expiresAt: 0 };
   await db.clearNamedAuthSession(SESSION_KEY);
 }
@@ -343,7 +470,7 @@ async function cgFetch(endpoint, options = {}) {
 
   if (res.status === 401 || res.status === 403 || res.redirected) {
     await logoutChatGuru();
-    throw new Error('Sessão do ChatGuru expirou (outro login foi feito nessa conta). Clique em "Conectar ChatGuru" novamente.');
+    throw new Error('Sessão do ChatGuru expirou. Clique em "Conectar ChatGuru" novamente.');
   }
 
   return res;

@@ -2,7 +2,7 @@ const db = require('./database');
 const cgWeb = require('./chatguru-web');
 const queue = require('./queue');
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_KEY_STORE = 'gemini_api_config';
 
 async function getGeminiApiKey() {
