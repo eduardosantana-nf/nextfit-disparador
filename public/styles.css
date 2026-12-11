@@ -92,16 +92,16 @@ body {
 .brand-mark {
   width: 36px;
   height: 36px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #8B5CF6 0%, #6D28D9 100%);
-  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25);
   display: grid;
   place-items: center;
-  font-family: 'Plus Jakarta Sans', sans-serif;
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.5px;
-  color: #fff;
+  flex-shrink: 0;
+}
+
+.brand-mark img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 10px rgba(192, 84, 188, 0.35));
 }
 
 .brand h1 {
