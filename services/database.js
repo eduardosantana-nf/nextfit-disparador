@@ -423,7 +423,7 @@ async function saveDispatchBatch(batch) {
 
 async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRecuperado, tagPagoAplicada }) {
   if (pool) {
-    await pool.query(
+    const res = await pool.query(
       `UPDATE dispatch_logs
        SET pago = $1,
            recuperado = $2,
@@ -431,7 +431,8 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
            valor_recuperado = $4,
            detectado_em = NOW(),
            tag_pago_aplicada = COALESCE($5, tag_pago_aplicada)
-       WHERE id = $6`,
+       WHERE id = $6
+       RETURNING fatura_id, id_cadastro, enviado_em`,
       [
         pago,
         recuperado,
@@ -441,6 +442,39 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
         id
       ]
     );
+
+    const row = res.rows[0];
+    if (pago && row) {
+      if (row.fatura_id) {
+        await pool.query(
+          `UPDATE dispatch_logs
+           SET pago = TRUE,
+               recuperado = TRUE,
+               data_pagamento = COALESCE(data_pagamento, $1),
+               valor_recuperado = GREATEST(COALESCE(valor_recuperado, 0), $2),
+               detectado_em = COALESCE(detectado_em, NOW())
+           WHERE fatura_id = $3
+             AND (status = 'enviado' OR status IS NULL)
+             AND (pago IS NULL OR pago = FALSE)`,
+          [dataPagamento || null, valorRecuperado || 0, row.fatura_id]
+        );
+      } else if (row.id_cadastro) {
+        await pool.query(
+          `UPDATE dispatch_logs
+           SET pago = TRUE,
+               recuperado = TRUE,
+               data_pagamento = COALESCE(data_pagamento, $1),
+               valor_recuperado = GREATEST(COALESCE(valor_recuperado, 0), $2),
+               detectado_em = COALESCE(detectado_em, NOW())
+           WHERE id_cadastro = $3
+             AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
+                 DATE_TRUNC('month', $4::timestamptz AT TIME ZONE 'America/Sao_Paulo')
+             AND (status = 'enviado' OR status IS NULL)
+             AND (pago IS NULL OR pago = FALSE)`,
+          [dataPagamento || null, valorRecuperado || 0, row.id_cadastro, row.enviado_em]
+        );
+      }
+    }
   }
 }
 
@@ -528,31 +562,54 @@ async function getDashboardStats(period = 'all') {
     }
 
     const kpiRes = await pool.query(`
-      SELECT
-        COUNT(*) FILTER (WHERE status = 'enviado' OR status IS NULL)::int AS total_enviados,
-        COUNT(*) FILTER (WHERE status = 'erro')::int AS total_erros,
-        COUNT(*) FILTER (WHERE status = 'duplicado')::int AS total_duplicados,
-        COUNT(*) FILTER (WHERE status = 'sem_fatura')::int AS total_sem_fatura,
-        COALESCE(SUM(valor_num) FILTER (WHERE status = 'enviado' OR status IS NULL), 0)::float AS valor_total_cobrado,
-        COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS total_recuperados,
-        COALESCE(SUM(valor_recuperado) FILTER (WHERE recuperado = TRUE), 0)::float AS valor_total_recuperado,
-        COUNT(*) FILTER (WHERE (status = 'enviado' OR status IS NULL) AND (pago IS NULL OR pago = FALSE))::int AS pendentes_verificacao,
-        COALESCE(
-          AVG(
+      WITH filtered AS (
+        SELECT
+          *,
+          COALESCE(
+            NULLIF(fatura_id, ''),
+            NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
+            telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
+          ) AS chave_fatura
+        FROM dispatch_logs
+        WHERE ${dateFilter}
+      ),
+      faturas_unicas AS (
+        SELECT
+          chave_fatura,
+          MAX(valor_num) AS valor_cobrado_fatura,
+          BOOL_OR(COALESCE(recuperado, FALSE)) AS fatura_recuperada,
+          MAX(valor_recuperado) FILTER (WHERE recuperado = TRUE) AS valor_recuperado_fatura,
+          MIN(
             CASE
-              WHEN data_pagamento >= enviado_em
-                THEN EXTRACT(EPOCH FROM (data_pagamento - enviado_em))
-              WHEN (data_pagamento + INTERVAL '3 hours') >= enviado_em
-                THEN EXTRACT(EPOCH FROM ((data_pagamento + INTERVAL '3 hours') - enviado_em))
-              WHEN detectado_em >= enviado_em
-                THEN EXTRACT(EPOCH FROM (detectado_em - enviado_em))
+              WHEN recuperado = TRUE THEN
+                CASE
+                  WHEN data_pagamento >= enviado_em
+                    THEN EXTRACT(EPOCH FROM (data_pagamento - enviado_em))
+                  WHEN (data_pagamento + INTERVAL '3 hours') >= enviado_em
+                    THEN EXTRACT(EPOCH FROM ((data_pagamento + INTERVAL '3 hours') - enviado_em))
+                  WHEN detectado_em >= enviado_em
+                    THEN EXTRACT(EPOCH FROM (detectado_em - enviado_em))
+                  ELSE NULL
+                END
               ELSE NULL
             END
-          ) FILTER (WHERE recuperado = TRUE),
-          0
-        )::float AS tempo_medio_segundos
-      FROM dispatch_logs
-      WHERE ${dateFilter}
+          ) AS tempo_seg
+        FROM filtered
+        WHERE status = 'enviado' OR status IS NULL
+        GROUP BY chave_fatura
+      )
+      SELECT
+        (SELECT COUNT(*)::int FROM filtered WHERE status = 'enviado' OR status IS NULL) AS total_enviados,
+        (SELECT COUNT(*)::int FROM filtered WHERE status = 'erro') AS total_erros,
+        (SELECT COUNT(*)::int FROM filtered WHERE status = 'duplicado') AS total_duplicados,
+        (SELECT COUNT(*)::int FROM filtered WHERE status = 'sem_fatura') AS total_sem_fatura,
+        COUNT(*)::int AS total_clientes_cobrados,
+        COALESCE(SUM(valor_cobrado_fatura), 0)::float AS valor_total_cobrado,
+        COUNT(*) FILTER (WHERE fatura_recuperada = TRUE)::int AS total_recuperados,
+        COALESCE(SUM(valor_recuperado_fatura) FILTER (WHERE fatura_recuperada = TRUE), 0)::float AS valor_total_recuperado,
+        COUNT(*) FILTER (WHERE fatura_recuperada = FALSE)::int AS pendentes_verificacao,
+        COALESCE(AVG(tempo_seg) FILTER (WHERE fatura_recuperada = TRUE), 0)::float AS tempo_medio_segundos
+      FROM faturas_unicas
     `);
 
     const dailyFilter = period === 'all'

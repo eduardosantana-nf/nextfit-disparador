@@ -313,6 +313,7 @@ async function loadHistoryAndDashboard() {
         id: `db-${r.id}`,
         fromDb: true,
         idCadastro: r.id_cadastro || '-',
+        faturaId: r.fatura_id || null,
         nome: r.nome || 'Cliente',
         nomeFantasia: r.nome_fantasia || '',
         telefone: r.telefone,
@@ -357,11 +358,45 @@ function getMergedItems() {
   return [...snapshot.items, ...historyOnly];
 }
 
+function agruparClientesCobrados(items) {
+  const map = new Map();
+
+  for (const item of items) {
+    if (item.status !== 'enviado') continue;
+
+    const mesRef = item.ultimoEnvio
+      ? new Date(item.ultimoEnvio).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7)
+      : 'atual';
+    const chaveFatura = item.faturaId
+      ? `fat_${item.faturaId}`
+      : `cli_${item.idCadastro && item.idCadastro !== '-' ? item.idCadastro : item.telefone}_${mesRef}`;
+
+    const existente = map.get(chaveFatura);
+    if (!existente) {
+      map.set(chaveFatura, { ...item, disparosCount: 1 });
+    } else {
+      const dataAtual = new Date(item.ultimoEnvio || 0).getTime();
+      const dataExistente = new Date(existente.ultimoEnvio || 0).getTime();
+      const maisRecente = dataAtual >= dataExistente ? item : existente;
+      map.set(chaveFatura, {
+        ...maisRecente,
+        pago: Boolean(existente.pago || item.pago),
+        recuperado: Boolean(existente.recuperado || item.recuperado),
+        dataPagamento: maisRecente.dataPagamento || existente.dataPagamento || item.dataPagamento,
+        disparosCount: existente.disparosCount + 1
+      });
+    }
+  }
+
+  return Array.from(map.values());
+}
+
 function render() {
   const all = getMergedItems();
+  const cobradosUnicos = agruparClientesCobrados(all);
   const cntFila = snapshot.items.filter(i => ['na_fila', 'processando', 'preparando'].includes(i.status)).length;
-  const cntEnv = all.filter(i => i.status === 'enviado').length;
-  const cntPago = all.filter(i => i.status === 'enviado' && i.pago).length;
+  const cntEnv = cobradosUnicos.length;
+  const cntPago = cobradosUnicos.filter(i => i.pago).length;
   const cntDup = snapshot.items.filter(i => i.status === 'duplicado').length;
   const cntErr = all.filter(i => i.status === 'erro').length;
   const cntSemFatura = snapshot.items.filter(i => i.status === 'sem_fatura').length;
@@ -536,12 +571,16 @@ window.selectPreviewItem = itemId => {
 };
 
 function renderTable(allItems) {
-  const items = allItems.filter(i => {
-    if (currentTab === 'na_fila') return ['na_fila', 'processando', 'preparando'].includes(i.status);
-    if (currentTab === 'pago') return i.status === 'enviado' && i.pago;
-    if (currentTab === 'duplicado' || currentTab === 'sem_fatura') return !i.fromDb && i.status === currentTab;
-    return i.status === currentTab;
-  });
+  const cobradosUnicos = agruparClientesCobrados(allItems);
+  const items = currentTab === 'enviado'
+    ? cobradosUnicos
+    : currentTab === 'pago'
+      ? cobradosUnicos.filter(i => i.pago)
+      : allItems.filter(i => {
+          if (currentTab === 'na_fila') return ['na_fila', 'processando', 'preparando'].includes(i.status);
+          if (currentTab === 'duplicado' || currentTab === 'sem_fatura') return !i.fromDb && i.status === currentTab;
+          return i.status === currentTab;
+        });
 
   if (!items.length) {
     $('tableBody').innerHTML = `<tr><td colspan="5" class="empty">Nenhum contato nesta aba.</td></tr>`;
@@ -582,7 +621,10 @@ function renderTable(allItems) {
       const tagPago = item.pago
         ? ` <span style="background:rgba(16,185,129,0.18);color:#10B981;padding:2px 6px;border-radius:4px;font-weight:600;margin-left:6px;">Pago ✓</span>`
         : '';
-      detalhe = `<span class="ok-text">Enviado (${item.dialogLabel || 'OK'})</span>${tagPago}`;
+      const tagRegua = item.disparosCount > 1
+        ? ` <span class="sub" style="margin-left:6px;">(${item.disparosCount} disparos na régua)</span>`
+        : '';
+      detalhe = `<span class="ok-text">Cobrado (${item.dialogLabel || 'OK'})</span>${tagPago}${tagRegua}`;
       acoes = `
         <div class="actions-group">
           ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
@@ -636,16 +678,20 @@ function formatarTempoMedio(segundos) {
 
 function renderDashboard(data) {
   const k = data.kpis || {};
-  const enviados = k.total_enviados || 0;
+  const cobrados = k.total_clientes_cobrados ?? k.total_enviados ?? 0;
+  const totalDisparos = k.total_enviados ?? cobrados;
   const recuperados = k.total_recuperados || 0;
-  const taxaPag = enviados > 0 ? ((recuperados / enviados) * 100).toFixed(1) : '0.0';
+  const taxaPag = cobrados > 0 ? ((recuperados / cobrados) * 100).toFixed(1) : '0.0';
 
-  $('kpiEnviados').textContent = enviados;
+  $('kpiEnviados').textContent = cobrados;
+  if ($('kpiDisparosSub')) {
+    $('kpiDisparosSub').textContent = `${totalDisparos} disparos na régua`;
+  }
   $('kpiValor').textContent = (k.valor_total_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   $('kpiRecuperado').textContent = (k.valor_total_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   $('kpiTaxaPagamento').textContent = `${taxaPag}% (${recuperados})`;
   $('kpiTempoMedio').textContent = formatarTempoMedio(k.tempo_medio_segundos);
-  $('syncStatusText').textContent = `${k.pendentes_verificacao || 0} disparos aguardando verificação de pagamento.`;
+  $('syncStatusText').textContent = `${k.pendentes_verificacao || 0} faturas aguardando verificação de pagamento.`;
 
   if (dailyChartInstance) dailyChartInstance.destroy();
   dailyChartInstance = new Chart($('dailyChart'), {
@@ -671,9 +717,9 @@ function renderDashboard(data) {
   statusChartInstance = new Chart($('statusChart'), {
     type: 'doughnut',
     data: {
-      labels: ['Recuperados (Pagos)', 'Enviados (Em aberto)', 'Erros'],
+      labels: ['Recuperados (Pagos)', 'Cobrados (Em aberto)', 'Erros'],
       datasets: [{
-        data: [recuperados, Math.max(0, enviados - recuperados), k.total_erros || 0],
+        data: [recuperados, Math.max(0, cobrados - recuperados), k.total_erros || 0],
         backgroundColor: ['#10B981', '#7C3AED', '#EF4444'],
         borderWidth: 0
       }]
