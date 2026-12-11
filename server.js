@@ -170,16 +170,16 @@ function aplicarFiltrosPlanilha(rows, body) {
   });
 
   const filtro = body.filtro || 'todos';
-  if (filtro === 'somente_leitura' || filtro === 'bloqueado') {
+  if (filtro === 'somente_leitura' || filtro === 'bloqueado' || filtro === 'cancelado') {
     filtradas = filtradas.filter(row => {
       const keyStatus = Object.keys(row).find(k => k.trim().toLowerCase() === 'status');
       const statusBruto = keyStatus ? row[keyStatus] : '';
       const norm = String(statusBruto)
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .trim().toLowerCase();
-      return filtro === 'somente_leitura'
-        ? norm.includes('somente leitura')
-        : norm.includes('bloqueado');
+      if (filtro === 'somente_leitura') return norm.includes('somente leitura');
+      if (filtro === 'bloqueado') return norm.includes('bloqueado');
+      return norm.includes('cancelado');
     });
   }
 
@@ -609,10 +609,16 @@ app.post('/api/ai-coach/audit', requireAuth, async (req, res) => {
 
 app.get('/api/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
   queue.addSSEClient(res);
+
+  const keepAlive = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 20000);
+  req.on('close', () => clearInterval(keepAlive));
 });
 
 db.initDB().then(async () => {

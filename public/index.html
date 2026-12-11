@@ -62,10 +62,10 @@
       </div>
 
       <div class="auth-area">
-        <div class="auth-pill" id="cgWebPill" title="Clique para conectar ou desconectar do ChatGuru">
+        <button type="button" id="cgWebPill" class="status-pill disconnected" title="Clique para conectar/desconectar o ChatGuru Web">
           <span class="dot" id="cgWebDot"></span>
-          <span id="cgWebText">Conectar ChatGuru</span>
-        </div>
+          <span id="cgWebLabel">Conectar ChatGuru</span>
+        </button>
         <div class="auth-pill" id="pbiPill" title="Clique para conectar ou desconectar do Power BI">
           <span class="dot" id="pbiDot"></span>
           <span id="pbiText">Conectar Power BI</span>
@@ -113,12 +113,19 @@
               <select id="filtroSelect">
                 <option value="somente_leitura">Somente Leitura</option>
                 <option value="bloqueado">Bloqueado</option>
+                <option value="cancelado">Cancelado</option>
                 <option value="todos">Todos (Somente Leitura + Bloqueado)</option>
               </select>
             </div>
 
             <div class="field">
               <label>2. Template / Diálogo ChatGuru</label>
+              <div id="dialogCatPills" style="display:flex; gap:4px; margin-bottom:6px; flex-wrap:wrap;">
+                <button type="button" class="btn-sm dialog-cat-btn active" data-cat="todos" style="font-size:11px; padding:3px 8px; background:var(--purple-deep); color:var(--lilac-text); border:1px solid var(--purple-main);">Todos</button>
+                <button type="button" class="btn-sm dialog-cat-btn" data-cat="somente_leitura" style="font-size:11px; padding:3px 8px;">Somente Leitura</button>
+                <button type="button" class="btn-sm dialog-cat-btn" data-cat="bloqueado" style="font-size:11px; padding:3px 8px;">Bloqueado</button>
+                <button type="button" class="btn-sm dialog-cat-btn" data-cat="cancelado" style="font-size:11px; padding:3px 8px;">Cancelado</button>
+              </div>
               <select id="dialogoSelect"></select>
             </div>
 
@@ -264,13 +271,13 @@
             </div>
           </div>
 
-          <div id="syncProgressBox" class="sync-progress hidden">
-            <div class="sync-progress-header">
+          <div id="syncProgressBox" class="sync-progress hidden" style="background:rgba(124,58,237,0.10); border:1px solid rgba(139,92,246,0.4); border-radius:10px; padding:12px 14px; margin-bottom:16px;">
+            <div class="sync-progress-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
               <span id="syncProgressLabel">Verificando pagamentos...</span>
               <strong id="syncProgressPct" class="mono">0%</strong>
             </div>
-            <div class="sync-progress-track">
-              <div id="syncProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
+            <div class="sync-progress-track" style="height:8px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden;">
+              <div id="syncProgressFill" class="sync-progress-fill" style="width: 0%; height:100%; background:linear-gradient(90deg, #7C3AED, #10B981); transition:width 0.25s ease;"></div>
             </div>
           </div>
 
@@ -381,6 +388,16 @@
                 <tr><td colspan="10" class="empty">Carregando lotes de disparo...</td></tr>
               </tbody>
             </table>
+          </div>
+
+          <div id="cohortSyncProgressBox" class="sync-progress hidden" style="background:rgba(124,58,237,0.10); border:1px solid rgba(139,92,246,0.4); border-radius:10px; padding:12px 14px; margin-bottom:16px;">
+            <div class="sync-progress-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <span id="cohortSyncProgressLabel">Verificando pagamentos do lote...</span>
+              <strong id="cohortSyncProgressPct" class="mono">0%</strong>
+            </div>
+            <div class="sync-progress-track" style="height:8px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden;">
+              <div id="cohortSyncProgressFill" class="sync-progress-fill" style="width: 0%; height:100%; background:linear-gradient(90deg, #7C3AED, #10B981); transition:width 0.25s ease;"></div>
+            </div>
           </div>
 
           <div id="cohortDetailCard" class="chart-card hidden">

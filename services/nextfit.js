@@ -143,43 +143,61 @@ function normalizarMesAno(valor) {
 async function obterDadosCliente(codigoCadastro) {
   const token = await getValidToken();
 
-  const filter = JSON.stringify([
+  const filterDono = JSON.stringify([
+    { property: 'CodigoCadastro', operator: 'equal', value: String(codigoCadastro), and: false }
+  ]);
+  const urlDono = `${BASE_URL}/CadastroDono/Listar?filter=${encodeURIComponent(filterDono)}&includes=${encodeURIComponent('[]')}`;
+
+  const filterCad = JSON.stringify([
     { property: 'Id', operator: 'equal', value: String(codigoCadastro), and: false }
   ]);
-  const includes = JSON.stringify(['Cidade']);
+  const urlCad = `${BASE_URL}/Cadastro/Listar?filter=${encodeURIComponent(filterCad)}&includes=${encodeURIComponent(JSON.stringify(['Cidade']))}`;
 
-  const url = `${BASE_URL}/Cadastro/Listar?filter=${encodeURIComponent(filter)}&includes=${encodeURIComponent(includes)}`;
+  const [resDono, resCad] = await Promise.all([
+    fetch(urlDono, {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${token}`, ...NEXTFIT_HEADERS }
+    }),
+    fetch(urlCad, {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${token}`, ...NEXTFIT_HEADERS }
+    })
+  ]);
 
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      ...NEXTFIT_HEADERS
-    }
-  });
-
-  if (res.status === 401) {
+  if (resDono.status === 401 || resCad.status === 401) {
     await refreshAccessToken();
     return obterDadosCliente(codigoCadastro);
   }
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.Success) {
-    throw new Error(data.Message || `Erro ao buscar dados do cadastro ${codigoCadastro}`);
+  const dataDono = await resDono.json().catch(() => ({}));
+  const dataCad = await resCad.json().catch(() => ({}));
+
+  if (!resDono.ok && !resCad.ok) {
+    throw new Error(dataDono.Message || dataCad.Message || `Erro ao buscar dados do cadastro ${codigoCadastro}`);
   }
 
-  const cliente = (data.Content || [])[0];
-  if (!cliente) {
+  const dono = (dataDono.Content || [])[0];
+  const cliente = (dataCad.Content || [])[0];
+
+  if (!dono && !cliente) {
     throw new Error(`Cadastro ${codigoCadastro} não encontrado no Next Fit ADM`);
   }
 
-  const ddd = String(cliente.DddFone || '').replace(/\D/g, '');
-  const fone = String(cliente.Fone || '').replace(/\D/g, '');
+  const nomeDono = String(dono?.Nome || '').trim();
+  const nomeFantasia = String(cliente?.Nome || cliente?.RazaoSocial || '').trim();
+
+  const dddDono = String(dono?.DddCelular || '').replace(/\D/g, '');
+  const celDono = String(dono?.Celular || '').replace(/\D/g, '');
+  const telDono = `${dddDono}${celDono}`;
+
+  const dddCad = String(cliente?.DddFone || '').replace(/\D/g, '');
+  const foneCad = String(cliente?.Fone || '').replace(/\D/g, '');
+  const telCad = `${dddCad}${foneCad}`;
 
   return {
-    nome: String(cliente.Nome || cliente.RazaoSocial || `Cliente ${codigoCadastro}`).trim(),
-    nomeFantasia: String(cliente.Nome || '').trim(),
-    telefoneRaw: `${ddd}${fone}`
+    nome: nomeDono || nomeFantasia || `Cliente ${codigoCadastro}`,
+    nomeFantasia,
+    telefoneRaw: telDono || telCad
   };
 }
 

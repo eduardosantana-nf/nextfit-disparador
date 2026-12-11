@@ -7,6 +7,7 @@ let dailyChartInstance = null;
 let statusChartInstance = null;
 
 let dialogCatalog = [];
+let dialogCategoryFilter = 'todos';
 let selectedPreviewItemId = null;
 
 let cohortChartInstance = null;
@@ -249,6 +250,36 @@ window.openCohortDetail = async cohortId => {
   }).join('');
 };
 
+function updateSyncProgressBars(p) {
+  const boxes = [
+    { box: $('syncProgressBox'), label: $('syncProgressLabel'), pct: $('syncProgressPct'), fill: $('syncProgressFill') },
+    { box: $('cohortSyncProgressBox'), label: $('cohortSyncProgressLabel'), pct: $('cohortSyncProgressPct'), fill: $('cohortSyncProgressFill') }
+  ];
+
+  for (const item of boxes) {
+    if (!item.box) continue;
+    if (p.running) {
+      item.box.classList.remove('hidden');
+      item.fill.style.width = `${p.percent || 0}%`;
+      item.pct.textContent = `${p.percent || 0}%`;
+      if (p.mode === 'tags') {
+        item.label.textContent = p.total > 0
+          ? `Aplicando tags no ChatGuru: ${p.current} de ${p.total} contatos... (${p.pagosAtualizados || 0} Pago • ${p.inadimplentesAtualizados || 0} Inadimplente)`
+          : 'Preparando contatos para sincronizar tags...';
+      } else {
+        item.label.textContent = p.total > 0
+          ? `Verificando ${p.current} de ${p.total} faturas em aberto... (${p.novosRecuperados || 0} pagas)`
+          : 'Consultando faturas em aberto na Next Fit...';
+      }
+    } else {
+      item.fill.style.width = '100%';
+      item.pct.textContent = '100%';
+      item.label.textContent = 'Verificação concluída!';
+      setTimeout(() => item.box.classList.add('hidden'), 1400);
+    }
+  }
+}
+
 $('btnSyncTagsRetroactive').addEventListener('click', async () => {
   if (!confirm('Deseja aplicar as tags invisíveis no ChatGuru para todos os contatos já disparados anteriormente (Pagos e Inadimplentes)?')) {
     return;
@@ -256,10 +287,12 @@ $('btnSyncTagsRetroactive').addEventListener('click', async () => {
   const btn = $('btnSyncTagsRetroactive');
   btn.disabled = true;
   btn.textContent = 'Sincronizando tags...';
+  updateSyncProgressBars({ running: true, mode: 'tags', current: 0, total: 0, percent: 5 });
   try {
     const res = await fetch('/api/chatguru/sync-tags-retroactive', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao sincronizar tags.');
+    updateSyncProgressBars({ running: false });
     alert(
       `Sincronização de tags concluída!\n` +
       `Total processado: ${data.total}\n` +
@@ -268,6 +301,7 @@ $('btnSyncTagsRetroactive').addEventListener('click', async () => {
       (data.erros ? `\nErros: ${data.erros} (${data.primeiroErro})` : '')
     );
   } catch (err) {
+    updateSyncProgressBars({ running: false });
     alert(err.message);
   } finally {
     btn.disabled = false;
@@ -282,6 +316,7 @@ $('btnSyncCohortBatch').addEventListener('click', async () => {
   const btn = $('btnSyncCohortBatch');
   btn.disabled = true;
   btn.textContent = 'Verificando lote...';
+  updateSyncProgressBars({ running: true, current: 0, total: 0, percent: 5, novosRecuperados: 0 });
   try {
     const res = await fetch('/api/dashboard/sync-payments', {
       method: 'POST',
@@ -290,10 +325,12 @@ $('btnSyncCohortBatch').addEventListener('click', async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar lote.');
+    updateSyncProgressBars({ running: false });
     alert(`Lote verificado!\nVerificados: ${data.verificados}\nNovos pagos: ${data.novosPagos}`);
     await loadCohortData();
     await loadHistoryAndDashboard();
   } catch (err) {
+    updateSyncProgressBars({ running: false });
     alert(err.message);
   } finally {
     btn.disabled = false;
@@ -312,6 +349,39 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;');
 }
 
+function renderDialogOptions() {
+  const filtrados = dialogCategoryFilter === 'todos'
+    ? dialogCatalog
+    : dialogCatalog.filter(d => d.categoria === dialogCategoryFilter);
+
+  const atual = $('dialogoSelect').value;
+  $('dialogoSelect').innerHTML = filtrados
+    .map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.label)}</option>`)
+    .join('');
+
+  if (filtrados.some(d => d.id === atual)) {
+    $('dialogoSelect').value = atual;
+  }
+}
+
+document.querySelectorAll('.dialog-cat-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.dialog-cat-btn').forEach(b => {
+      b.classList.remove('active');
+      b.style.background = '';
+      b.style.color = '';
+      b.style.borderColor = '';
+    });
+    btn.classList.add('active');
+    btn.style.background = 'var(--purple-deep)';
+    btn.style.color = 'var(--lilac-text)';
+    btn.style.borderColor = 'var(--purple-main)';
+
+    dialogCategoryFilter = btn.dataset.cat || 'todos';
+    renderDialogOptions();
+  });
+});
+
 async function init() {
   const res = await fetch('/api/config');
   const cfg = await res.json();
@@ -321,9 +391,7 @@ async function init() {
     .join('');
 
   dialogCatalog = cfg.dialogos || [];
-  $('dialogoSelect').innerHTML = dialogCatalog
-    .map(d => `<option value="${d.id}">${d.label}</option>`)
-    .join('');
+  renderDialogOptions();
 
   updateAuthUI(cfg.auth);
   connectSSE();
@@ -336,26 +404,8 @@ function connectSSE() {
     render();
   });
   evt.addEventListener('sync_progress', e => {
-    const p = JSON.parse(e.data);
-    const box = $('syncProgressBox');
-    if (p.running) {
-      box.classList.remove('hidden');
-      $('syncProgressFill').style.width = `${p.percent}%`;
-      $('syncProgressPct').textContent = `${p.percent}%`;
-      if (p.mode === 'tags') {
-        $('syncProgressLabel').textContent =
-          `Aplicando tags no ChatGuru: ${p.current} de ${p.total} contatos... (${p.pagosAtualizados || 0} Pago • ${p.inadimplentesAtualizados || 0} Inadimplente)`;
-      } else {
-        $('syncProgressLabel').textContent =
-          `Verificando ${p.current} de ${p.total} faturas em aberto... (${p.novosRecuperados} pagas)`;
-      }
-    } else {
-      $('syncProgressFill').style.width = '100%';
-      $('syncProgressPct').textContent = '100%';
-      setTimeout(() => box.classList.add('hidden'), 1200);
-    }
+    updateSyncProgressBars(JSON.parse(e.data));
   });
-
   evt.addEventListener('ai_progress', e => {
     const p = JSON.parse(e.data);
     const box = $('aiProgressBox');
@@ -424,7 +474,6 @@ function updateAuthUI(auth) {
 }
 
 function getMergedItems() {
-  // Combina sessão atual + histórico do banco (evitando duplicar visualmente o mesmo telefone+status)
   const sessionKeys = new Set(snapshot.items.map(i => `${i.telefone}_${i.status}`));
   const historyOnly = dbHistory.filter(h => !sessionKeys.has(`${h.telefone}_${h.status}`));
   return [...snapshot.items, ...historyOnly];
@@ -450,7 +499,6 @@ function agruparClientesCobrados(items) {
     if (!existente) {
       map.set(chaveClienteMes, { ...item, disparosCount: 1 });
     } else {
-      // Se ambos possuem faturaId e são faturas DIFERENTES no mesmo mês, mantém separado
       if (existente.faturaId && item.faturaId && String(existente.faturaId) !== String(item.faturaId)) {
         const chaveSeparada = `${chaveClienteMes}_fat_${item.faturaId}`;
         if (!map.has(chaveSeparada)) {
@@ -547,8 +595,7 @@ function render() {
   }).join('');
 
   renderReviewPanel();
-  if (currentTab !== 'dashboard' && currentTab !== 'cohort' || currentTab !== 'coaching') renderTable(all);
-
+  if (currentTab !== 'dashboard' && currentTab !== 'cohort' && currentTab !== 'coaching') renderTable(all);
 }
 
 function formatarMensagemPreview(dialogId, item) {
@@ -557,7 +604,7 @@ function formatarMensagemPreview(dialogId, item) {
   const rawTpl = customMap[dialogId] || (dlg ? dlg.previewTemplate : 'Olá, *{nome}*! Fatura: *R$ {valor}* — {link}');
 
   const vars = {
-    nome: item?.nome || 'Nome da Academia',
+    nome: item?.nome || 'Nome do Proprietário',
     valor: item?.valor || '0,00',
     multa: item?.valorMulta || '0,00',
     data_cancelamento: item?.dataMulta || '—',
@@ -572,7 +619,7 @@ function renderReviewPanel() {
   const panel = $('reviewPanel');
   const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
 
-  if (!pendingSheet || currentTab === 'dashboard' || currentTab === 'cohort' || currentTab !== 'coaching') {
+  if (!pendingSheet || currentTab === 'dashboard' || currentTab === 'cohort' || currentTab === 'coaching') {
     panel.classList.add('hidden');
     return;
   }
@@ -697,7 +744,7 @@ function renderTable(allItems) {
       : null;
 
     if (item.status === 'preparando') {
-      detalhe = `<span class="sub">Buscando cadastro, link e multa (${item.dialogLabel || ''})...</span>`;
+      detalhe = `<span class="sub">Buscando proprietário, link e multa (${item.dialogLabel || ''})...</span>`;
     } else if (item.status === 'na_fila') {
       detalhe = `
         <div>
@@ -744,11 +791,11 @@ function renderTable(allItems) {
     return `
       <tr>
         <td>
-          <strong>${item.nome}</strong>${multiIdBadge}
-          <div class="sub">ID ${item.idCadastro || '-'}${item.statusPlanilha ? ` • ${item.statusPlanilha}` : ''} • ${item.nomeFantasia || item.sheetName || 'Banco'}</div>
+          <strong>${escapeHtml(item.nome)}</strong>${multiIdBadge}
+          <div class="sub">ID ${escapeHtml(item.idCadastro || '-')}${item.statusPlanilha ? ` • ${escapeHtml(item.statusPlanilha)}` : ''} • ${escapeHtml(item.nomeFantasia || item.sheetName || 'Banco')}</div>
         </td>
-        <td class="mono">${item.telefone || item.telefoneRaw}</td>
-        <td class="mono">R$ ${item.valor}</td>
+        <td class="mono">${escapeHtml(item.telefone || item.telefoneRaw)}</td>
+        <td class="mono">R$ ${escapeHtml(item.valor)}</td>
         <td>${detalhe}</td>
         <td class="col-actions">${acoes}</td>
       </tr>`;
@@ -773,7 +820,7 @@ function renderDashboard(data) {
   const totalDisparos = k.total_enviados ?? cobrados;
   const recuperados = k.total_recuperados || 0;
   const taxaPag = cobrados > 0 ? ((recuperados / cobrados) * 100).toFixed(1) : '0.0';
-  
+
   const batchSelect = $('dashboardBatchFilter');
   if (batchSelect && Array.isArray(data.batches)) {
     batchSelect.innerHTML = [
@@ -850,6 +897,7 @@ $('btnSyncPayments').addEventListener('click', async () => {
   const btn = $('btnSyncPayments');
   btn.disabled = true;
   btn.textContent = 'Verificando...';
+  updateSyncProgressBars({ running: true, current: 0, total: 0, percent: 5, novosRecuperados: 0 });
   try {
     const res = await fetch('/api/dashboard/sync-payments', {
       method: 'POST',
@@ -858,9 +906,11 @@ $('btnSyncPayments').addEventListener('click', async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar pagamentos.');
+    updateSyncProgressBars({ running: false });
     alert(`Verificação concluída!\nVerificados: ${data.verificados}\nNovos pagos: ${data.novosPagos}\nRecuperados pós-disparo: ${data.novosRecuperados}`);
     await loadHistoryAndDashboard();
   } catch (err) {
+    updateSyncProgressBars({ running: false });
     alert(err.message);
   } finally {
     btn.disabled = false;
@@ -923,6 +973,17 @@ $('filtroSelect').addEventListener('change', e => {
   const filtro = e.target.value;
   const sugerido = dialogCatalog.find(d => d.filtroSugerido === filtro);
   if (sugerido) {
+    if (dialogCategoryFilter !== 'todos' && dialogCategoryFilter !== sugerido.categoria) {
+      dialogCategoryFilter = 'todos';
+      document.querySelectorAll('.dialog-cat-btn').forEach(b => {
+        const isAll = b.dataset.cat === 'todos';
+        b.classList.toggle('active', isAll);
+        b.style.background = isAll ? 'var(--purple-deep)' : '';
+        b.style.color = isAll ? 'var(--lilac-text)' : '';
+        b.style.borderColor = isAll ? 'var(--purple-main)' : '';
+      });
+      renderDialogOptions();
+    }
     $('dialogoSelect').value = sugerido.id;
   }
 });
@@ -1584,6 +1645,31 @@ function renderAuditReport(audit) {
   `;
 }
 
+async function refreshCgWebStatus() {
+  try {
+    const res = await fetch('/api/chatguru-web/status');
+    const data = await res.json();
+    const pill = $('cgWebPill');
+    const dot = $('cgWebDot');
+    const label = $('cgWebLabel');
+    if (!pill) return;
+
+    if (data.connected) {
+      pill.classList.remove('disconnected');
+      pill.classList.add('connected');
+      if (dot) dot.style.background = '#10B981';
+      if (label) label.textContent = `Guru: ${data.userEmail || 'Conectado'}`;
+    } else {
+      pill.classList.remove('connected');
+      pill.classList.add('disconnected');
+      if (dot) dot.style.background = '#EF4444';
+      if (label) label.textContent = 'Conectar ChatGuru';
+    }
+  } catch (err) {
+    console.warn('Erro ao verificar status do ChatGuru:', err);
+  }
+}
+
 async function loadAuditsForSelectedAgent() {
   const agentId = $('auditAgentSelect').value;
   const url = `/api/ai-coach/audits${agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''}`;
@@ -1617,7 +1703,8 @@ async function loadAuditsForSelectedAgent() {
 
 async function loadCoachingState() {
   try {
-    const selectedAgent = $('auditAgentSelect').value || '';
+    const sel = $('auditAgentSelect');
+    const selectedAgent = sel?.value || '';
     const url = `/api/ai-coach/state${selectedAgent ? `?agentId=${encodeURIComponent(selectedAgent)}` : ''}`;
     const res = await fetch(url);
     if (!res.ok) return;
@@ -1628,13 +1715,15 @@ async function loadCoachingState() {
     }
 
     const agents = (data.agents || []).filter(a => !a.isReference);
-    if (agents.length) {
-      $('auditAgentSelect').innerHTML = [
-        `<option value="">Selecione um agente...</option>`,
-        ...agents.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.nome)} (${a.id.slice(-4)})</option>`)
-      ].join('');
+    if (sel && agents.length) {
+      sel.innerHTML = '<option value="">Selecione um agente...</option>' +
+        agents.map(a => {
+          const suffix = a.id.slice(-4);
+          const displayName = a.nome.includes(suffix) ? a.nome : `${a.nome} (${suffix})`;
+          return `<option value="${escapeHtml(a.id)}">${escapeHtml(displayName)}</option>`;
+        }).join('');
       if (selectedAgent && agents.some(a => a.id === selectedAgent)) {
-        $('auditAgentSelect').value = selectedAgent;
+        sel.value = selectedAgent;
       }
     }
 

@@ -165,6 +165,7 @@ async function enqueueSheet(fileName, rows, options) {
   const newItems = selecionados.map(({ row, idx, idCadastro, telefoneRaw, telefone }) => {
     const idCount = idCadastro ? (idTotals[idCadastro] || 1) : 1;
     const idPos = idCadastro ? (idSeen[idCadastro] = (idSeen[idCadastro] || 0) + 1) : 1;
+    const nomeDonoPlanilha = String(row.nome_dono || '').trim();
 
     return {
       id: `${sheetId}-${idx + 1}`,
@@ -173,7 +174,8 @@ async function enqueueSheet(fileName, rows, options) {
       linha: idx + 1,
       idCadastro,
       statusPlanilha: String(row.Status || row.status || '').trim(),
-      nome: String(row.nome_dono || row.Nome || 'Cliente').trim(),
+      hasNomeDono: Boolean(nomeDonoPlanilha),
+      nome: nomeDonoPlanilha || String(row.Nome || 'Cliente').trim(),
       nomeFantasia: String(row['Nome Fantasia'] || '').trim(),
       telefoneRaw,
       telefone,
@@ -213,17 +215,23 @@ async function prepareSheet(sheet) {
     if (sheet.status === 'cancelada') break;
 
     try {
-      if (!item.telefone || item.nome === 'Cliente' || item.nome.startsWith('Cliente ')) {
+      if (!item.idCadastro) throw new Error('Idcadastro não encontrado na linha');
+
+      if (!item.hasNomeDono || !item.telefone || item.nome === 'Cliente' || item.nome.startsWith('Cliente ')) {
         const dadosCli = await nextfit.obterDadosCliente(item.idCadastro);
         item.nome = dadosCli.nome;
-        item.nomeFantasia = dadosCli.nomeFantasia;
-        item.telefoneRaw = dadosCli.telefoneRaw;
-        item.telefone = chatguru.tratarNumeroGuru(dadosCli.telefoneRaw);
+        if (dadosCli.nomeFantasia) item.nomeFantasia = dadosCli.nomeFantasia;
+        if (!item.telefone && dadosCli.telefoneRaw) {
+          item.telefoneRaw = dadosCli.telefoneRaw;
+          item.telefone = chatguru.tratarNumeroGuru(dadosCli.telefoneRaw);
+        }
       }
 
       if (!item.telefone || item.telefone.length < 12) {
         throw new Error(`Telefone inválido ou ausente no cadastro ${item.idCadastro}: "${item.telefoneRaw || ''}"`);
       }
+
+      
       if (!item.idCadastro) throw new Error('Idcadastro não encontrado na linha');
 
       // Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)

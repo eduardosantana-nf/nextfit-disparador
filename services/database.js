@@ -17,10 +17,28 @@ const ELAPSED_DAYS_SQL = `
 
 const TEMPLATE_NAME_SQL = `
   CASE COALESCE(b.dialog_label, l.dialog_id, '')
+    WHEN '6ac782d084fc42244c17e392' THEN 'm01_somenteleitura_7dias'
+    WHEN '6ac7986f8312e20c1cf24bb0' THEN 'm02_somenteleitura_10dias_cartaosemlimite'
+    WHEN '6ac7990951e22c9ae2d1b78b' THEN 'm03_somenteleitura_10dias_cartaocomrestricao'
+    WHEN '6ac7994c03a2034e081d4322' THEN 'm04_somenteleitura_10dias_boleto'
     WHEN '6ac799a66dfeec20f21f0d55' THEN 'm05_somenteleitura_13dias'
+    WHEN '6ac799d6695a3b5706956bad' THEN 'm06_bloqueado_14dias'
+    WHEN '6ac79a1ee0f32348a737c799' THEN 'm07_bloqueado_16dias_extra'
+    WHEN '6ac79c0962f73c6afc30bada' THEN 'm08_bloqueado_17dias'
+    WHEN '6ac79c2ecb265fccf268f558' THEN 'm09_bloqueado_18dias_extra'
+    WHEN '6ac79c51eb7b1bf8088b1e9f' THEN 'm10_bloqueado_20dias_aviso30dias'
+    WHEN '6ac79c90dd60e885b76ffa00' THEN 'm11_bloqueado_21dias_aviso30dias_extra'
+    WHEN '6ac79daeda0cfcef9a305496' THEN 'm12_bloqueado_23dias_aviso30dias'
+    WHEN '6ac7a0ccf66bb97a53793adb' THEN 'm13_bloqueado_25dias'
+    WHEN '6ac7a14363a379f152785e0e' THEN 'm14_bloqueado_26dias'
     WHEN '6ac7a37b7906ec5665591853' THEN 'm15_bloqueado_27dias'
-    WHEN '6ac7994c03a2034e081d4322' THEN 'Legado Manhã'
-    WHEN '6ac79daeda0cfcef9a305496' THEN 'Legado Bloqueado'
+    WHEN '6ac7a3f166c0640f48f3bc25' THEN 'm16_bloqueado_29dias'
+    WHEN '6ac7a4394db4a0bd69100382' THEN 'm17_cancelado_30dias'
+    WHEN '6ac7a468f96bb337c581c17f' THEN 'm18_cancelado_32dias'
+    WHEN '6ac7a9f6f82681ddc2797c4b' THEN 'm19_cancelado_33dias'
+    WHEN '6ac7aa1ee7e13defda18d991' THEN 'm20_cancelado_36dias'
+    WHEN '6ac7aac676b244e72033e159' THEN 'm21_cancelado_39dias'
+    WHEN '6ac7aafd78b8e45dbebe1781' THEN 'm22_cancelado_40dias'
     WHEN '' THEN '—'
     ELSE COALESCE(b.dialog_label, l.dialog_id)
   END

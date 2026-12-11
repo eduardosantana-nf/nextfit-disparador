@@ -10,43 +10,45 @@ const TAG_DIALOGS = {
   pago: process.env.DIALOG_TAG_PAGO || '6b1aefe55b9f1bf01eda5c55'
 };
 
+const PREVIEW_SOMENTE_LEITURA =
+  'Olá, *{nome}*! Identificamos uma fatura em aberto na sua conta Next Fit no valor de *R$ {valor}*.\n\n' +
+  'Para evitar o bloqueio do seu sistema (previsão em *{data_cancelamento}*), regularize pelo link abaixo:\n' +
+  '{link}';
+
+const PREVIEW_BLOQUEADO =
+  'Olá, *{nome}*! Seu acesso ao Next Fit encontra-se bloqueado devido à fatura em aberto de *R$ {valor}*.\n\n' +
+  'Caso não haja regularização até *{data_cancelamento}*, ocorrerá o cancelamento automático com multa contratual prevista de *R$ {multa}*.\n\n' +
+  'Regularize agora pelo link:\n{link}';
+
+const PREVIEW_CANCELADO =
+  'Olá, *{nome}*! Consta em nosso sistema o cancelamento por inadimplência referente à fatura de *R$ {valor}* (previsão *{data_cancelamento}*, multa contratual de *R$ {multa}*).\n\n' +
+  'Caso deseje regularizar e reativar sua operação, acesse o link:\n{link}';
+
 const DIALOG_CATALOG = [
-  {
-    id: '6ac799a66dfeec20f21f0d55',
-    code: 'm05_somenteleitura_13dias',
-    label: 'm05_somenteleitura_13dias (Somente Leitura)',
-    filtroSugerido: 'somente_leitura',
-    previewTemplate:
-      'Olá, *{nome}*! Identificamos uma fatura em aberto na sua conta Next Fit no valor de *R$ {valor}*.\n\n' +
-      'Para evitar o bloqueio do seu sistema (previsão em *{data_cancelamento}*), regularize pelo link abaixo:\n' +
-      '{link}'
-  },
-  {
-    id: '6ac7a37b7906ec5665591853',
-    code: 'm15_bloqueado_27dias',
-    label: 'm15_bloqueado_27dias (Bloqueado)',
-    filtroSugerido: 'bloqueado',
-    previewTemplate:
-      'Olá, *{nome}*! Seu acesso ao Next Fit encontra-se bloqueado devido à fatura em aberto de *R$ {valor}*.\n\n' +
-      'Caso não haja regularização até *{data_cancelamento}*, ocorrerá o cancelamento automático com multa contratual prevista de *R$ {multa}*.\n\n' +
-      'Regularize agora pelo link:\n{link}'
-  },
-  {
-    id: '6ac7994c03a2034e081d4322',
-    code: 'dialogo_manha_legado',
-    label: 'Legado Manhã (6ac7994c03a2034e081d4322)',
-    filtroSugerido: '',
-    previewTemplate:
-      'Olá, *{nome}*! Segue o link para pagamento da sua fatura Next Fit (*R$ {valor}*):\n{link}'
-  },
-  {
-    id: '6ac79daeda0cfcef9a305496',
-    code: 'bloqueado_legado',
-    label: 'Legado Bloqueado (6ac79daeda0cfcef9a305496)',
-    filtroSugerido: '',
-    previewTemplate:
-      'Olá, *{nome}*! Pendência identificada no valor de *R$ {valor}* (multa prevista: *R$ {multa}*, data: *{data_cancelamento}*).\n{link}'
-  }
+  { id: '6ac782d084fc42244c17e392', code: 'm01_somenteleitura_7dias', label: 'm01_somenteleitura_7dias (Somente Leitura)', categoria: 'somente_leitura', filtroSugerido: '', previewTemplate: PREVIEW_SOMENTE_LEITURA },
+  { id: '6ac7986f8312e20c1cf24bb0', code: 'm02_somenteleitura_10dias_cartaosemlimite', label: 'm02_somenteleitura_10dias_cartaosemlimite (Somente Leitura)', categoria: 'somente_leitura', filtroSugerido: '', previewTemplate: PREVIEW_SOMENTE_LEITURA },
+  { id: '6ac7990951e22c9ae2d1b78b', code: 'm03_somenteleitura_10dias_cartaocomrestricao', label: 'm03_somenteleitura_10dias_cartaocomrestricao (Somente Leitura)', categoria: 'somente_leitura', filtroSugerido: '', previewTemplate: PREVIEW_SOMENTE_LEITURA },
+  { id: '6ac7994c03a2034e081d4322', code: 'm04_somenteleitura_10dias_boleto', label: 'm04_somenteleitura_10dias_boleto (Somente Leitura)', categoria: 'somente_leitura', filtroSugerido: '', previewTemplate: PREVIEW_SOMENTE_LEITURA },
+  { id: '6ac799a66dfeec20f21f0d55', code: 'm05_somenteleitura_13dias', label: 'm05_somenteleitura_13dias (Somente Leitura)', categoria: 'somente_leitura', filtroSugerido: 'somente_leitura', previewTemplate: PREVIEW_SOMENTE_LEITURA },
+
+  { id: '6ac799d6695a3b5706956bad', code: 'm06_bloqueado_14dias', label: 'm06_bloqueado_14dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac79a1ee0f32348a737c799', code: 'm07_bloqueado_16dias_extra', label: 'm07_bloqueado_16dias_extra (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac79c0962f73c6afc30bada', code: 'm08_bloqueado_17dias', label: 'm08_bloqueado_17dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac79c2ecb265fccf268f558', code: 'm09_bloqueado_18dias_extra', label: 'm09_bloqueado_18dias_extra (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac79c51eb7b1bf8088b1e9f', code: 'm10_bloqueado_20dias_aviso30dias', label: 'm10_bloqueado_20dias_aviso30dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac79c90dd60e885b76ffa00', code: 'm11_bloqueado_21dias_aviso30dias_extra', label: 'm11_bloqueado_21dias_aviso30dias_extra (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac79daeda0cfcef9a305496', code: 'm12_bloqueado_23dias_aviso30dias', label: 'm12_bloqueado_23dias_aviso30dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac7a0ccf66bb97a53793adb', code: 'm13_bloqueado_25dias', label: 'm13_bloqueado_25dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac7a14363a379f152785e0e', code: 'm14_bloqueado_26dias', label: 'm14_bloqueado_26dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac7a37b7906ec5665591853', code: 'm15_bloqueado_27dias', label: 'm15_bloqueado_27dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: 'bloqueado', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6ac7a3f166c0640f48f3bc25', code: 'm16_bloqueado_29dias', label: 'm16_bloqueado_29dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+
+  { id: '6ac7a4394db4a0bd69100382', code: 'm17_cancelado_30dias', label: 'm17_cancelado_30dias (Cancelado)', categoria: 'cancelado', filtroSugerido: 'cancelado', previewTemplate: PREVIEW_CANCELADO },
+  { id: '6ac7a468f96bb337c581c17f', code: 'm18_cancelado_32dias', label: 'm18_cancelado_32dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
+  { id: '6ac7a9f6f82681ddc2797c4b', code: 'm19_cancelado_33dias', label: 'm19_cancelado_33dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
+  { id: '6ac7aa1ee7e13defda18d991', code: 'm20_cancelado_36dias', label: 'm20_cancelado_36dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
+  { id: '6ac7aac676b244e72033e159', code: 'm21_cancelado_39dias', label: 'm21_cancelado_39dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
+  { id: '6ac7aafd78b8e45dbebe1781', code: 'm22_cancelado_40dias', label: 'm22_cancelado_40dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO }
 ];
 
 function selecionarDialogo(dialogIdOuCodigo) {
@@ -161,17 +163,15 @@ async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta,
 
   const customFields = {
     chat_number: numero,
-    field__link_pagamento_retencao: linkPagamento,
-    field__Valor_da_fatura_em_aberto: valorFormatado
+    field__link_pagamento_retencao: linkPagamento || '',
+    field__Valor_da_fatura_em_aberto: valorFormatado || '0,00',
+    field__valor_multa_retencao:
+      valorMulta !== undefined && valorMulta !== null && valorMulta !== '' ? valorMulta : '0,00',
+    field__data_cancelamento_automatico: dataMulta || ''
   };
-  if (valorMulta !== undefined && valorMulta !== null && valorMulta !== '') {
-    customFields.field__valor_multa_retencao = valorMulta;
-  }
-  if (dataMulta) {
-    customFields.field__data_cancelamento_automatico = dataMulta;
-  }
 
   const resFields = await enviarComRetentativa('chat_update_custom_fields', customFields);
+  
   chatId = chatId || extrairChatId(resFields.json);
 
   if (userId) {

@@ -534,63 +534,6 @@ async function adicionarAgente(id, nome = '') {
   return listarAgentes();
 }
 
-async function listarAgentes() {
-  const map = await getSavedAgentsMap();
-  let updated = false;
-
-  if (cgState.cookieHeader) {
-    try {
-      const res = await fetch(`${CG_BASE}/chats`, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: {
-          'Accept': 'text/html',
-          'User-Agent': BROWSER_UA,
-          'Cookie': cgState.cookieHeader
-        }
-      });
-      if (res.status === 200) {
-        const html = await res.text();
-        const discovered = new Map();
-        const patterns = [
-          /"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"[^}]{0,220}?"name"\s*:\s*"([^"\\]{2,60})"/g,
-          /"name"\s*:\s*"([^"\\]{2,60})"[^}]{0,220}?"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"/g,
-          /<option[^>]+value=["']([a-f0-9]{24})["'][^>]*>([^<]{2,60})<\/option>/gi
-        ];
-
-        let m;
-        while ((m = patterns[0].exec(html)) !== null) {
-          if (!m[2].includes('@')) discovered.set(m[1], m[2].trim());
-        }
-        while ((m = patterns[1].exec(html)) !== null) {
-          if (!m[1].includes('@')) discovered.set(m[2], m[1].trim());
-        }
-        while ((m = patterns[2].exec(html)) !== null) {
-          const cleanText = m[2].trim();
-          if (cleanText && !cleanText.includes('@')) discovered.set(m[1], cleanText);
-        }
-
-        for (const [id, currentName] of map.entries()) {
-          if (discovered.has(id) && currentName.startsWith('Agente (')) {
-            map.set(id, discovered.get(id));
-            updated = true;
-          }
-        }
-
-        if (updated) {
-          await saveAgentsMap(map);
-        }
-      }
-    } catch {}
-  }
-
-  return Array.from(map.entries()).map(([id, nome]) => ({
-    id,
-    nome,
-    isReference: id === REFERENCE_AGENT.id
-  }));
-}
-
 async function fetchChatListPage(userId, pageNum = 0, archived = '') {
   const payload = {
     page_num: pageNum,
@@ -706,8 +649,89 @@ async function buscarMensagensChat(chatId, maxPages = 2) {
   return { chatStatus, messages: allMessages };
 }
 
+function extractAuthorNameFromMessages(messagesAndNotes, targetUserId) {
+  if (!Array.isArray(messagesAndNotes)) return null;
+  for (const entry of messagesAndNotes) {
+    const m = entry?.m;
+    if (!m || !m.is_out) continue;
+
+    if (typeof m.author === 'object' && m.author !== null) {
+      const authorId = m.author._id?.$oid || m.author.id || m.author._id || '';
+      const authorName = String(m.author.name || m.author.nome || '').trim();
+      if (authorName && !authorName.includes('@') && (!targetUserId || !authorId || authorId === targetUserId)) {
+        return authorName;
+      }
+    }
+
+    const fallbackName = String(m.author_name || entry.author_name || entry.user_name || '').trim();
+    if (fallbackName && !fallbackName.includes('@')) {
+      return fallbackName;
+    }
+  }
+  return null;
+}
+
+async function listarAgentes() {
+  const map = await getSavedAgentsMap();
+  let updated = false;
+
+  if (cgState.cookieHeader) {
+    for (const [id, currentName] of map.entries()) {
+      if (!currentName.startsWith('Agente (')) continue;
+
+      try {
+        let chats = await fetchChatListPage(id, 0, '');
+        if (!chats.length) {
+          chats = await fetchChatListPage(id, 0, 'true').catch(() => []);
+        }
+        if (!chats.length) continue;
+
+        const firstChat = chats[0];
+        let resolvedName = String(
+          firstChat.user_name ||
+          firstChat.delegated_name ||
+          firstChat.attendant_name ||
+          firstChat.user?.name ||
+          ''
+        ).trim();
+
+        if (!resolvedName || resolvedName.includes('@')) {
+          const res = await cgFetch(`/messages2/${firstChat.id}/page/1`, { method: 'GET' });
+          const data = await res.json().catch(() => null);
+          resolvedName = extractAuthorNameFromMessages(data?.messages_and_notes, id) || '';
+        }
+
+        if (resolvedName && !resolvedName.includes('@')) {
+          map.set(id, resolvedName);
+          updated = true;
+        }
+      } catch (err) {
+        console.warn(`[CHATGURU-WEB] Aviso ao resolver nome do agente ${id}:`, err.message);
+      }
+    }
+
+    if (updated) {
+      await saveAgentsMap(map);
+    }
+  }
+
+  return Array.from(map.entries()).map(([id, nome]) => ({
+    id,
+    nome,
+    isReference: id === REFERENCE_AGENT.id
+  }));
+}
+
 async function baixarAudioBase64(url) {
-  const res = await fetch(url);
+  if (!url) return null;
+  const fullUrl = url.startsWith('http') ? url : `${CG_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+  const res = await fetch(fullUrl, {
+    headers: {
+      'User-Agent': BROWSER_UA,
+      ...(cgState.cookieHeader ? { 'Cookie': cgState.cookieHeader } : {}),
+      'Referer': `${CG_BASE}/chats`
+    }
+  });
   if (!res.ok) return null;
   const buf = Buffer.from(await res.arrayBuffer());
   return buf.toString('base64');
