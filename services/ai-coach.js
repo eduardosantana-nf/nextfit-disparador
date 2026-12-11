@@ -155,38 +155,63 @@ async function coletarConversasComAudios(agentId, maxChats = 15, maxAudiosTotais
   return { conversas, audiosBaixados };
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
 async function chamarGeminiJSON(parts) {
   const apiKey = await getGeminiApiKey();
   if (!apiKey) {
     throw new Error('Chave da API do Gemini não configurada. Adicione GEMINI_API_KEY no Render.');
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const candidateModels = [...new Set([
+    GEMINI_MODEL,
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash'
+  ])];
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        temperature: 0.3,
-        responseMimeType: 'application/json'
+  let lastError = null;
+
+  for (const model of candidateModels) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: 'application/json'
+          }
+        })
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) throw new Error('O Gemini não retornou conteúdo analisável.');
+        return JSON.parse(rawText);
       }
-    })
-  });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const msg = data?.error?.message || `Erro HTTP ${res.status} na API do Gemini`;
-    throw new Error(msg);
+      const msg = data?.error?.message || `Erro HTTP ${res.status} na API do Gemini`;
+      lastError = new Error(msg);
+
+      const isTemporaryOverload =
+        res.status === 503 ||
+        res.status === 429 ||
+        /high demand|overloaded|try again later|quota/i.test(msg);
+
+      if (isTemporaryOverload && attempt < 2) {
+        await sleep(2500);
+        continue;
+      }
+      break;
+    }
   }
 
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new Error('O Gemini não retornou conteúdo analisável.');
-  }
-
-  return JSON.parse(rawText);
+  throw lastError || new Error('Não foi possível obter resposta do Gemini no momento.');
 }
 
 // 1. Atualiza a Central de Conhecimento usando os chats e áudios do Gabriel Rocha

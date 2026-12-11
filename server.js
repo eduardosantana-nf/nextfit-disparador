@@ -512,8 +512,8 @@ app.get('/api/chatguru-web/status', requireAuth, (req, res) => {
 
 app.post('/api/chatguru-web/login', requireAuth, async (req, res) => {
   try {
-    const status = await cgWeb.loginChatGuru(req.body);
-    res.json({ ok: true, status });
+    const result = await cgWeb.loginChatGuru(req.body);
+    res.json(result);
   } catch (err) {
     res.status(401).json({ error: err.message });
   }

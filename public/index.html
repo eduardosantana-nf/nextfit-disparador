@@ -511,8 +511,13 @@
           <label>Senha do ChatGuru</label>
           <input type="password" id="cgPasswordInput" name="cg_web_pass" autocomplete="new-password" placeholder="••••••••" />
         </div>
+        <div id="cg2faBox" class="field hidden" style="background:rgba(124,58,237,0.12); border:1px solid rgba(139,92,246,0.35); padding:10px 12px; border-radius:8px;">
+          <label style="color:#DDD6FE;">Código de Verificação (2FA)</label>
+          <div id="cg2faHint" class="sub" style="margin-bottom:6px; color:#C4B5FD;"></div>
+          <input type="text" id="cg2faInput" class="mono" autocomplete="one-time-code" placeholder="000000" maxlength="10" />
+        </div>
         <div class="field">
-          <label>Ou cole o Cookie <span class="mono">session</span> (opcional, caso peça Captcha)</label>
+          <label>Ou cole o Cookie <span class="mono">session</span> (opcional)</label>
           <input type="text" id="cgCookieInput" name="cg_web_cookie" autocomplete="off" class="mono" placeholder="session=.eJzFWF..." />
         </div>
         <div id="cgLoginError" class="error-msg hidden"></div>

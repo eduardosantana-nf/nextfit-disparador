@@ -1153,19 +1153,16 @@ function formatarDataHoraBR(iso) {
   });
 }
 
-async function refreshCgWebStatus() {
-  const res = await fetch('/api/chatguru-web/status');
-  if (!res.ok) return;
-  const data = await res.json();
-  const pill = $('cgWebPill');
-  const text = $('cgWebText');
-  if (data.connected) {
-    pill.classList.add('connected');
-    text.textContent = `Guru: ${data.userEmail || 'Conectado'}`;
-  } else {
-    pill.classList.remove('connected');
-    text.textContent = 'Conectar ChatGuru';
-  }
+let cg2faRequired = false;
+
+function resetCgModalState() {
+  cg2faRequired = false;
+  $('cgLoginError').classList.add('hidden');
+  $('cg2faBox').classList.add('hidden');
+  $('cg2faInput').value = '';
+  $('cgEmailInput').disabled = false;
+  $('cgPasswordInput').disabled = false;
+  $('btnSubmitCgLogin').textContent = 'Conectar ChatGuru';
 }
 
 $('cgWebPill').addEventListener('click', async () => {
@@ -1178,18 +1175,21 @@ $('cgWebPill').addEventListener('click', async () => {
     }
     return;
   }
-  $('cgLoginError').classList.add('hidden');
+  resetCgModalState();
   $('cgLoginModal').classList.remove('hidden');
 });
 
-$('btnCloseCgModal').addEventListener('click', () => $('cgLoginModal').classList.add('hidden'));
+$('btnCloseCgModal').addEventListener('click', () => {
+  resetCgModalState();
+  $('cgLoginModal').classList.add('hidden');
+});
 
 $('cgLoginForm').addEventListener('submit', async e => {
   e.preventDefault();
   $('cgLoginError').classList.add('hidden');
   const btn = $('btnSubmitCgLogin');
   btn.disabled = true;
-  btn.textContent = 'Conectando...';
+  btn.textContent = cg2faRequired ? 'Validando 2FA...' : 'Conectando...';
   try {
     const res = await fetch('/api/chatguru-web/login', {
       method: 'POST',
@@ -1197,11 +1197,28 @@ $('cgLoginForm').addEventListener('submit', async e => {
       body: JSON.stringify({
         email: $('cgEmailInput').value,
         password: $('cgPasswordInput').value,
+        twoFactorCode: cg2faRequired ? $('cg2faInput').value : '',
         sessionCookie: $('cgCookieInput').value
       })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Falha ao conectar no ChatGuru');
+
+    if (data.requires2fa) {
+      cg2faRequired = true;
+      $('cgEmailInput').disabled = true;
+      $('cgPasswordInput').disabled = true;
+      $('cg2faHint').textContent = data.hint || 'Digite o código 2FA enviado pelo ChatGuru.';
+      $('cg2faBox').classList.remove('hidden');
+      $('cg2faInput').focus();
+      btn.textContent = 'Confirmar Código 2FA';
+      return;
+    }
+
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Falha ao conectar no ChatGuru');
+    }
+
+    resetCgModalState();
     $('cgLoginModal').classList.add('hidden');
     $('cgPasswordInput').value = '';
     $('cgCookieInput').value = '';
@@ -1210,9 +1227,9 @@ $('cgLoginForm').addEventListener('submit', async e => {
   } catch (err) {
     $('cgLoginError').textContent = err.message;
     $('cgLoginError').classList.remove('hidden');
+    btn.textContent = cg2faRequired ? 'Confirmar Código 2FA' : 'Conectar ChatGuru';
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Conectar ChatGuru';
   }
 });
 
