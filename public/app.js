@@ -367,19 +367,32 @@ function agruparClientesCobrados(items) {
     const mesRef = item.ultimoEnvio
       ? new Date(item.ultimoEnvio).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7)
       : 'atual';
-    const chaveFatura = item.faturaId
-      ? `fat_${item.faturaId}`
-      : `cli_${item.idCadastro && item.idCadastro !== '-' ? item.idCadastro : item.telefone}_${mesRef}`;
+    const idNorm = item.idCadastro && item.idCadastro !== '-' ? String(item.idCadastro).trim() : '';
+    const chaveClienteMes = idNorm
+      ? `cli_${idNorm}_${mesRef}`
+      : item.faturaId
+        ? `fat_${item.faturaId}`
+        : `tel_${item.telefone}_${mesRef}`;
 
-    const existente = map.get(chaveFatura);
+    const existente = map.get(chaveClienteMes);
     if (!existente) {
-      map.set(chaveFatura, { ...item, disparosCount: 1 });
+      map.set(chaveClienteMes, { ...item, disparosCount: 1 });
     } else {
+      // Se ambos possuem faturaId e são faturas DIFERENTES no mesmo mês, mantém separado
+      if (existente.faturaId && item.faturaId && String(existente.faturaId) !== String(item.faturaId)) {
+        const chaveSeparada = `${chaveClienteMes}_fat_${item.faturaId}`;
+        if (!map.has(chaveSeparada)) {
+          map.set(chaveSeparada, { ...item, disparosCount: 1 });
+        }
+        continue;
+      }
+
       const dataAtual = new Date(item.ultimoEnvio || 0).getTime();
       const dataExistente = new Date(existente.ultimoEnvio || 0).getTime();
       const maisRecente = dataAtual >= dataExistente ? item : existente;
-      map.set(chaveFatura, {
+      map.set(chaveClienteMes, {
         ...maisRecente,
+        faturaId: maisRecente.faturaId || existente.faturaId || item.faturaId || null,
         pago: Boolean(existente.pago || item.pago),
         recuperado: Boolean(existente.recuperado || item.recuperado),
         dataPagamento: maisRecente.dataPagamento || existente.dataPagamento || item.dataPagamento,
@@ -587,10 +600,23 @@ function renderTable(allItems) {
     return;
   }
 
-  const phoneCounts = {};
+  const phoneUnitsMap = new Map();
   for (const it of items) {
-    if (it.telefone) phoneCounts[it.telefone] = (phoneCounts[it.telefone] || 0) + 1;
+    if (!it.telefone || !it.idCadastro || it.idCadastro === '-') continue;
+    if (!phoneUnitsMap.has(it.telefone)) phoneUnitsMap.set(it.telefone, new Set());
+    phoneUnitsMap.get(it.telefone).add(String(it.idCadastro).trim());
   }
+
+  $('tableBody').innerHTML = items.map(item => {
+    const qtdUnidadesTelefone = item.telefone && phoneUnitsMap.has(item.telefone)
+      ? phoneUnitsMap.get(item.telefone).size
+      : 1;
+
+    const multiIdBadge = (item.idTotalOcorrencias && item.idTotalOcorrencias > 1)
+      ? `<span style="background:rgba(245,158,11,0.18); color:#FCD34D; border:1px solid rgba(245,158,11,0.4); font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-left:6px;">Unidade ${item.idOcorrencia}/${item.idTotalOcorrencias} • Mesmo ID</span>`
+      : qtdUnidadesTelefone > 1
+        ? `<span style="background:rgba(139,92,246,0.2); color:#DDD6FE; border:1px solid rgba(139,92,246,0.45); font-size:10px; font-weight:600; padding:1px 6px; border-radius:4px; margin-left:6px;">Multi-unidade (${qtdUnidadesTelefone} unidades)</span>`
+        : '';
 
   $('tableBody').innerHTML = items.map(item => {
     const multiIdBadge = (item.idTotalOcorrencias && item.idTotalOcorrencias > 1)

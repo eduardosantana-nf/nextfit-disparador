@@ -566,8 +566,8 @@ async function getDashboardStats(period = 'all') {
         SELECT
           *,
           COALESCE(
-            NULLIF(fatura_id, ''),
             NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
+            NULLIF(fatura_id, ''),
             telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
           ) AS chave_fatura
         FROM dispatch_logs
