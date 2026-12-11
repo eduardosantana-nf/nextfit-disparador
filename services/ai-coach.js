@@ -161,10 +161,7 @@ async function chamarGeminiJSON(parts) {
     throw new Error('Chave da API do Gemini não configurada. Adicione GEMINI_API_KEY no Render.');
   }
 
-  const isVertexKey = apiKey.startsWith('AQ.');
-  const url = isVertexKey
-    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`
-    : `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const res = await fetch(url, {
     method: 'POST',

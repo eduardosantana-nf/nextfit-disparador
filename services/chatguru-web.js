@@ -8,6 +8,19 @@ const AGENTS_REGISTRY_KEY = 'chatguru_agents_registry';
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+const NAV_HEADERS = {
+  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+  'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+  'Cache-Control': 'no-cache',
+  'Pragma': 'no-cache',
+  'Sec-Fetch-Dest': 'document',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Site': 'same-origin',
+  'Sec-Fetch-User': '?1',
+  'Upgrade-Insecure-Requests': '1',
+  'User-Agent': BROWSER_UA
+};
+
 const REFERENCE_AGENT = {
   id: '681b4a26870fd28d728e577b',
   nome: 'Gabriel Rocha'
@@ -77,14 +90,18 @@ function mergeResponseCookies(res, jar) {
   }
 }
 
-function extractHiddenInputs(html) {
+function extractFormInputs(html) {
   const fields = {};
-  const inputRegex = /<input[^>]+type=["']hidden["'][^>]*>/gi;
+  const inputRegex = /<input\b[^>]*>/gi;
   let match;
   while ((match = inputRegex.exec(html)) !== null) {
     const tag = match[0];
-    const nameM = tag.match(/name=["']([^"']+)["']/i);
-    const valM = tag.match(/value=["']([^"']*)["']/i);
+    const typeM = tag.match(/\btype=["']?([^"'\s>]+)["']?/i);
+    const type = typeM ? typeM[1].toLowerCase() : 'text';
+    if (['submit', 'button', 'image', 'reset', 'file'].includes(type)) continue;
+
+    const nameM = tag.match(/\bname=["']?([^"'\s>]+)["']?/i);
+    const valM = tag.match(/\bvalue=["']([^"']*)["']/i);
     if (nameM && nameM[1]) {
       fields[nameM[1]] = valM ? valM[1] : '';
     }
@@ -99,8 +116,9 @@ async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
   let currentUrl = startUrl;
   let currentMethod = options.method || 'GET';
   let currentBody = options.body;
-  let currentHeaders = { ...(options.headers || {}) };
+  let currentHeaders = { ...NAV_HEADERS, ...(options.headers || {}) };
   let lastRes = null;
+  const trace = [];
 
   for (let hop = 0; hop < 8; hop++) {
     const cookieStr = serializeJar(jar);
@@ -108,7 +126,6 @@ async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
       method: currentMethod,
       redirect: 'manual',
       headers: {
-        'User-Agent': BROWSER_UA,
         ...currentHeaders,
         ...(cookieStr ? { 'Cookie': cookieStr } : {})
       },
@@ -120,17 +137,20 @@ async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
 
     const isRedirect = [301, 302, 303, 307, 308].includes(res.status);
     const location = res.headers.get('location');
+    trace.push(`${res.status} ${new URL(currentUrl).pathname}${location ? ` -> ${location}` : ''}`);
+
     if (!isRedirect || !location) break;
 
+    currentHeaders = {
+      ...NAV_HEADERS,
+      'Referer': currentUrl
+    };
     currentUrl = location.startsWith('http') ? location : `${CG_BASE}${location}`;
     currentMethod = 'GET';
     currentBody = undefined;
-    delete currentHeaders['Content-Type'];
-    delete currentHeaders['Origin'];
-    currentHeaders.Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
   }
 
-  return { res: lastRes, finalUrl: currentUrl, jar };
+  return { res: lastRes, finalUrl: currentUrl, jar, trace };
 }
 
 async function initAuth() {
@@ -155,15 +175,11 @@ function getAuthStatus() {
 async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
   if (!jar.size) throw new Error('Nenhum cookie de sessão recebido do ChatGuru.');
 
-  // Passa por /chats para garantir account_id ativo na sessão
   await fetchFollowWithJar(
     `${CG_BASE}/chats`,
     {
       method: 'GET',
-      headers: {
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Referer': `${CG_BASE}/home`
-      }
+      headers: { 'Referer': `${CG_BASE}/home` }
     },
     jar
   );
@@ -173,6 +189,7 @@ async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
     headers: {
       'Content-Type': 'application/json',
       'Accept': 'application/json, text/plain, */*',
+      'Accept-Language': 'pt-BR,pt;q=0.9',
       'User-Agent': BROWSER_UA,
       'Cookie': serializeJar(jar),
       'Origin': CG_BASE,
@@ -240,32 +257,31 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
 
   const jar = new Map();
 
-  // 1. GET /login para capturar cookie inicial e campos ocultos (browser_session)
+  // 1. GET /login para capturar cookie inicial e todos os inputs do formulário
   const pageRes = await fetch(`${CG_BASE}/login`, {
     method: 'GET',
     headers: {
-      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'User-Agent': BROWSER_UA
+      ...NAV_HEADERS,
+      'Sec-Fetch-Site': 'none'
     }
   });
   mergeResponseCookies(pageRes, jar);
   const html = await pageRes.text();
-  const hiddenFields = extractHiddenInputs(html);
+  const formFields = extractFormInputs(html);
 
   const encodedPairs = Object.entries({
-    ...hiddenFields,
+    ...formFields,
     email: targetEmail,
     password: targetPassword
   }).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
 
-  // 2. POST /login seguindo todos os redirecionamentos mantendo o cookie jar completo
-  const { res: finalRes, finalUrl } = await fetchFollowWithJar(
+  // 2. POST /login seguindo todos os redirecionamentos
+  const { res: finalRes, finalUrl, trace } = await fetchFollowWithJar(
     `${CG_BASE}/login`,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Origin': CG_BASE,
         'Referer': `${CG_BASE}/login`
       },
@@ -285,11 +301,10 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
     if (alertText) {
       throw new Error(`ChatGuru: ${alertText}`);
     }
-    throw new Error(
-      hasCaptcha
-        ? 'O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo abaixo.'
-        : 'E-mail ou senha inválidos no ChatGuru (confira se o navegador não preencheu a senha do ADM).'
-    );
+    if (hasCaptcha) {
+      throw new Error('O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo abaixo.');
+    }
+    throw new Error(`Login não concluído no ChatGuru (${trace.join(' | ')}).`);
   }
 
   return validateAndSaveJar(jar, targetEmail);
@@ -310,6 +325,7 @@ async function cgFetch(endpoint, options = {}) {
     ...options,
     headers: {
       'Accept': 'application/json, text/plain, */*',
+      'Accept-Language': 'pt-BR,pt;q=0.9',
       'User-Agent': BROWSER_UA,
       'Cookie': serializeJar(jar),
       'Origin': CG_BASE,
