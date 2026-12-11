@@ -60,7 +60,7 @@ async function getPersistentBrowserSession() {
 
 function parseCookieStringToMap(raw) {
   const jar = new Map();
-  const str = String(raw || '').trim();
+  const str = String(raw || '').trim().replace(/^["']|["']$/g, '');
   if (!str) return jar;
 
   if (!str.includes('=')) {
@@ -72,7 +72,7 @@ function parseCookieStringToMap(raw) {
     const idx = part.indexOf('=');
     if (idx <= 0) continue;
     const name = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
+    const val = part.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
     if (name && val) jar.set(name, val);
   }
   return jar;
@@ -166,7 +166,7 @@ function extract2faFormDetails(html, pageUrl, persistentBrowserSession) {
   const msgMatch = html.match(/<(?:p|label|small|div)[^>]*>([^<]{10,220}(?:código|token|verificação|e-mail|email|autenticador|2fa)[^<]{0,220})<\/(?:p|label|small|div)>/i);
   const hint = msgMatch
     ? msgMatch[1].replace(/\s+/g, ' ').trim()
-    : 'Digite o código de verificação enviado pelo ChatGuru (verifique o e-mail da conta).';
+    : 'Digite o código de verificação enviado pelo ChatGuru.';
 
   return { postUrl, hiddenFields, visibleInputs, codeFieldName, hint };
 }
@@ -237,17 +237,9 @@ function getAuthStatus() {
 }
 
 async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
-  if (!jar.size) throw new Error('Nenhum cookie de sessão recebido do ChatGuru.');
+  if (!jar.size) throw new Error('Nenhum cookie de sessão informado.');
 
-  await fetchFollowWithJar(
-    `${CG_BASE}/chats`,
-    {
-      method: 'GET',
-      headers: { 'Referer': `${CG_BASE}/home` }
-    },
-    jar
-  );
-
+  // Valida diretamente na API de chats (sem chamar GET /chats, que exige sessão fresca de navegador)
   const testRes = await fetch(`${CG_BASE}/chatlist/store`, {
     method: 'POST',
     headers: {
@@ -279,15 +271,15 @@ async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
     })
   });
 
-  mergeResponseCookies(testRes, jar);
-
   const text = await testRes.text();
   let json = null;
   try { json = JSON.parse(text); } catch {}
 
   if (!testRes.ok || !json || !Array.isArray(json.chats)) {
-    throw new Error('Sessão inválida ou expirada no ChatGuru. Verifique o login ou cole um cookie session atualizado.');
+    throw new Error('Cookie session inválido ou expirado. Copie novamente o valor de "session" no navegador logado no ChatGuru.');
   }
+
+  mergeResponseCookies(testRes, jar);
 
   const finalCookieHeader = serializeJar(jar);
   cgState = {
@@ -307,12 +299,14 @@ async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
 }
 
 async function loginChatGuru({ email, password, twoFactorCode, sessionCookie } = {}) {
+  // Opção A: Cookie session direto (não exige 2FA e não desconecta a aba aberta)
   if (sessionCookie && String(sessionCookie).trim()) {
     pending2fa = null;
     const jar = parseCookieStringToMap(sessionCookie);
-    return validateAndSaveJar(jar, email || 'Sessão ChatGuru');
+    return validateAndSaveJar(jar, String(email || '').trim() || 'Sessão ChatGuru');
   }
 
+  // Opção B: Etapa 2 — Envio do código 2FA
   if (twoFactorCode && String(twoFactorCode).trim()) {
     if (!pending2fa) {
       throw new Error('A sessão de verificação 2FA expirou. Clique em Conectar novamente.');
@@ -360,12 +354,13 @@ async function loginChatGuru({ email, password, twoFactorCode, sessionCookie } =
     return validateAndSaveJar(finishedJar, finishedEmail);
   }
 
+  // Opção C: Etapa 1 — Login com e-mail e senha
   pending2fa = null;
   const targetEmail = String(email || '').trim();
   const targetPassword = String(password || '');
 
   if (!targetEmail || !targetPassword) {
-    throw new Error('Informe e-mail e senha do ChatGuru (ou cole o cookie session).');
+    throw new Error('Cole o cookie session do ChatGuru (ou informe e-mail e senha).');
   }
 
   const persistentBrowserSession = await getPersistentBrowserSession();
@@ -428,7 +423,7 @@ async function loginChatGuru({ email, password, twoFactorCode, sessionCookie } =
 
     if (alertText) throw new Error(`ChatGuru: ${alertText}`);
     if (hasCaptcha) {
-      throw new Error('O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo abaixo.');
+      throw new Error('O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo acima.');
     }
     throw new Error('E-mail ou senha inválidos no ChatGuru.');
   }
@@ -461,16 +456,24 @@ async function cgFetch(endpoint, options = {}) {
     }
   });
 
-  const before = serializeJar(jar);
-  mergeResponseCookies(res, jar);
-  const after = serializeJar(jar);
-  if (after && after !== before) {
-    cgState.cookieHeader = after;
-  }
-
-  if (res.status === 401 || res.status === 403 || res.redirected) {
+  if (res.status === 401 || res.status === 403 || (res.redirected && res.url.includes('/login'))) {
     await logoutChatGuru();
     throw new Error('Sessão do ChatGuru expirou. Clique em "Conectar ChatGuru" novamente.');
+  }
+
+  if (res.ok) {
+    const before = serializeJar(jar);
+    mergeResponseCookies(res, jar);
+    const after = serializeJar(jar);
+    if (after && after !== before) {
+      cgState.cookieHeader = after;
+      db.saveNamedAuthSession(SESSION_KEY, {
+        accessToken: after,
+        refreshToken: null,
+        expiresAt: cgState.expiresAt || Date.now() + 7 * 24 * 60 * 60 * 1000,
+        userEmail: cgState.userEmail || 'Sessão ChatGuru'
+      }).catch(() => {});
+    }
   }
 
   return res;
@@ -517,43 +520,51 @@ async function listarAgentes() {
   const map = await getSavedAgentsMap();
   let updated = false;
 
+  // Tenta resolver nomes sem derrubar a sessão caso /chats redirecione
   if (cgState.cookieHeader) {
     try {
-      const res = await cgFetch('/chats', { method: 'GET', headers: { 'Accept': 'text/html' } });
-      const html = await res.text();
+      const res = await fetch(`${CG_BASE}/chats`, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'Accept': 'text/html',
+          'User-Agent': BROWSER_UA,
+          'Cookie': cgState.cookieHeader
+        }
+      });
+      if (res.status === 200) {
+        const html = await res.text();
+        const discovered = new Map();
+        const patterns = [
+          /"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"[^}]{0,220}?"name"\s*:\s*"([^"\\]{2,60})"/g,
+          /"name"\s*:\s*"([^"\\]{2,60})"[^}]{0,220}?"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"/g,
+          /<option[^>]+value=["']([a-f0-9]{24})["'][^>]*>([^<]{2,60})<\/option>/gi
+        ];
 
-      const discovered = new Map();
-      const patterns = [
-        /"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"[^}]{0,220}?"name"\s*:\s*"([^"\\]{2,60})"/g,
-        /"name"\s*:\s*"([^"\\]{2,60})"[^}]{0,220}?"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"/g,
-        /<option[^>]+value=["']([a-f0-9]{24})["'][^>]*>([^<]{2,60})<\/option>/gi
-      ];
+        let m;
+        while ((m = patterns[0].exec(html)) !== null) {
+          if (!m[2].includes('@')) discovered.set(m[1], m[2].trim());
+        }
+        while ((m = patterns[1].exec(html)) !== null) {
+          if (!m[1].includes('@')) discovered.set(m[2], m[1].trim());
+        }
+        while ((m = patterns[2].exec(html)) !== null) {
+          const cleanText = m[2].trim();
+          if (cleanText && !cleanText.includes('@')) discovered.set(m[1], cleanText);
+        }
 
-      let m;
-      while ((m = patterns[0].exec(html)) !== null) {
-        if (!m[2].includes('@')) discovered.set(m[1], m[2].trim());
-      }
-      while ((m = patterns[1].exec(html)) !== null) {
-        if (!m[1].includes('@')) discovered.set(m[2], m[1].trim());
-      }
-      while ((m = patterns[2].exec(html)) !== null) {
-        const cleanText = m[2].trim();
-        if (cleanText && !cleanText.includes('@')) discovered.set(m[1], cleanText);
-      }
+        for (const [id, currentName] of map.entries()) {
+          if (discovered.has(id) && currentName.startsWith('Agente (')) {
+            map.set(id, discovered.get(id));
+            updated = true;
+          }
+        }
 
-      for (const [id, currentName] of map.entries()) {
-        if (discovered.has(id) && currentName.startsWith('Agente (')) {
-          map.set(id, discovered.get(id));
-          updated = true;
+        if (updated) {
+          await saveAgentsMap(map);
         }
       }
-
-      if (updated) {
-        await saveAgentsMap(map);
-      }
-    } catch (err) {
-      console.warn('[CHATGURU-WEB] Aviso ao resolver nomes dos agentes no HTML:', err.message);
-    }
+    } catch {}
   }
 
   return Array.from(map.entries()).map(([id, nome]) => ({
