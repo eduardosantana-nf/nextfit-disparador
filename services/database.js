@@ -27,9 +27,9 @@ const TEMPLATE_NAME_SQL = `
 `;
 
 async function getCohortStats() {
-  if (!pool) return [];
+  if (!pool) return { cohorts: [], summary: {} };
 
-  const res = await pool.query(`
+  const cohortsRes = await pool.query(`
     WITH base AS (
       SELECT
         COALESCE(
@@ -74,7 +74,32 @@ async function getCohortStats() {
     LIMIT 60
   `);
 
-  return res.rows;
+  const summaryRes = await pool.query(`
+    WITH faturas_unicas AS (
+      SELECT
+        COALESCE(
+          NULLIF(fatura_id, ''),
+          NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
+          telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
+        ) AS chave_fatura,
+        BOOL_OR(COALESCE(recuperado, FALSE)) AS fatura_recuperada,
+        MAX(valor_recuperado) FILTER (WHERE recuperado = TRUE) AS valor_recuperado_fatura
+      FROM dispatch_logs
+      WHERE status = 'enviado' OR status IS NULL
+      GROUP BY chave_fatura
+    )
+    SELECT
+      (SELECT COUNT(*)::int FROM dispatch_logs WHERE status = 'enviado' OR status IS NULL) AS total_disparos,
+      COUNT(*)::int AS faturas_cobradas,
+      COUNT(*) FILTER (WHERE fatura_recuperada = TRUE)::int AS pagos_unicos,
+      COALESCE(SUM(valor_recuperado_fatura) FILTER (WHERE fatura_recuperada = TRUE), 0)::float AS valor_recuperado_unico
+    FROM faturas_unicas
+  `);
+
+  return {
+    cohorts: cohortsRes.rows,
+    summary: summaryRes.rows[0] || {}
+  };
 }
 
 async function getCohortBatchDetails(cohortId) {
@@ -223,6 +248,21 @@ async function initDB() {
       CREATE INDEX IF NOT EXISTS idx_dispatch_telefone ON dispatch_logs (telefone);
       CREATE INDEX IF NOT EXISTS idx_dispatch_status ON dispatch_logs (status);
       CREATE INDEX IF NOT EXISTS idx_dispatch_pago ON dispatch_logs (pago);
+
+      UPDATE dispatch_logs d
+      SET fatura_id = sub.fatura_id
+      FROM (
+        SELECT id_cadastro,
+               DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') AS mes,
+               MAX(fatura_id) AS fatura_id
+        FROM dispatch_logs
+        WHERE fatura_id IS NOT NULL AND fatura_id <> ''
+        GROUP BY id_cadastro, mes
+        HAVING COUNT(DISTINCT fatura_id) = 1
+      ) sub
+      WHERE (d.fatura_id IS NULL OR d.fatura_id = '')
+        AND d.id_cadastro = sub.id_cadastro
+        AND DATE_TRUNC('month', d.enviado_em AT TIME ZONE 'America/Sao_Paulo') = sub.mes;
     `);
     console.log('[DB] Conectado ao PostgreSQL (schema atualizado).');
   } else {
@@ -550,7 +590,7 @@ async function searchLogs(query) {
     .slice(0, 50);
 }
 
-async function getDashboardStats(period = 'all') {
+async function getDashboardStats(period = 'all', batchId = null) {
   if (pool) {
     let dateFilter = 'TRUE';
     if (period === 'day') {
@@ -561,17 +601,20 @@ async function getDashboardStats(period = 'all') {
       dateFilter = `DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') = DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')`;
     }
 
+    const params = [batchId || null];
+    const batchCondition = `AND ($1::varchar IS NULL OR COALESCE(batch_id, 'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')) = $1)`;
+
     const kpiRes = await pool.query(`
       WITH filtered AS (
         SELECT
           *,
           COALESCE(
-            NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
             NULLIF(fatura_id, ''),
+            NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
             telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
           ) AS chave_fatura
         FROM dispatch_logs
-        WHERE ${dateFilter}
+        WHERE ${dateFilter} ${batchCondition}
       ),
       faturas_unicas AS (
         SELECT
@@ -610,9 +653,9 @@ async function getDashboardStats(period = 'all') {
         COUNT(*) FILTER (WHERE fatura_recuperada = FALSE)::int AS pendentes_verificacao,
         COALESCE(AVG(tempo_seg) FILTER (WHERE fatura_recuperada = TRUE), 0)::float AS tempo_medio_segundos
       FROM faturas_unicas
-    `);
+    `, params);
 
-    const dailyFilter = period === 'all'
+    const dailyFilter = (period === 'all' && !batchId)
       ? `enviado_em >= NOW() - INTERVAL '14 days'`
       : dateFilter;
 
@@ -624,23 +667,50 @@ async function getDashboardStats(period = 'all') {
         COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS recuperados,
         COUNT(*) FILTER (WHERE status = 'erro')::int AS erros
       FROM dispatch_logs
-      WHERE ${dailyFilter}
+      WHERE ${dailyFilter} ${batchCondition}
       GROUP BY dia, data_ord
       ORDER BY data_ord ASC
-    `);
+    `, params);
 
     const errorsRes = await pool.query(`
       SELECT
         COALESCE(LEFT(erro, 65), 'Erro desconhecido') AS motivo,
         COUNT(*)::int AS qtd
       FROM dispatch_logs
-      WHERE status = 'erro' AND ${dateFilter}
+      WHERE status = 'erro' AND ${dateFilter} ${batchCondition}
       GROUP BY motivo
       ORDER BY qtd DESC
       LIMIT 6
+    `, params);
+
+    const batchesRes = await pool.query(`
+      SELECT
+        COALESCE(
+          l.batch_id,
+          'legacy_' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(l.dialog_id, 'geral')
+        ) AS batch_id,
+        MAX(COALESCE(
+          b.nome,
+          l.batch_nome,
+          'Lote ' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY')
+        )) AS batch_nome,
+        MAX(${TEMPLATE_NAME_SQL}) AS template_label,
+        COUNT(*)::int AS total_enviados,
+        MIN(l.enviado_em) AS iniciado_em
+      FROM dispatch_logs l
+      LEFT JOIN dispatch_batches b ON b.id = l.batch_id
+      WHERE l.status = 'enviado' OR l.status IS NULL
+      GROUP BY 1
+      ORDER BY MIN(l.enviado_em) DESC
+      LIMIT 60
     `);
 
-    return { kpis: kpiRes.rows[0], daily: dailyRes.rows, topErrors: errorsRes.rows };
+    return {
+      kpis: kpiRes.rows[0],
+      daily: dailyRes.rows,
+      topErrors: errorsRes.rows,
+      batches: batchesRes.rows
+    };
   }
 
   return {
@@ -650,7 +720,8 @@ async function getDashboardStats(period = 'all') {
       pendentes_verificacao: 0, tempo_medio_segundos: 0
     },
     daily: [],
-    topErrors: []
+    topErrors: [],
+    batches: []
   };
 }
 

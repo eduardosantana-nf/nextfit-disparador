@@ -295,7 +295,8 @@ app.get('/api/history', requireAuth, async (req, res) => {
 app.get('/api/dashboard', requireAuth, async (req, res) => {
   try {
     const period = ['day', 'week', 'month', 'all'].includes(req.query.period) ? req.query.period : 'all';
-    const stats = await db.getDashboardStats(period);
+    const batchId = String(req.query.batchId || '').trim() || null;
+    const stats = await db.getDashboardStats(period, batchId);
     res.json(stats);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -439,8 +440,8 @@ app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) =>
 
 app.get('/api/cohort', requireAuth, async (req, res) => {
   try {
-    const cohorts = await db.getCohortStats();
-    res.json({ cohorts });
+    const data = await db.getCohortStats();
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

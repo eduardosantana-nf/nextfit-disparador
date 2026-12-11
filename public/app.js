@@ -14,6 +14,9 @@ let cohortChartInstance = null;
 let selectedCohortId = null;
 let cohortListCache = [];
 
+let currentPeriod = 'all';
+let currentBatchFilter = '';
+
 function cohortCellHtml(count, total) {
   if (!total || !count) return `<span class="sub">0</span>`;
   const pct = ((count / total) * 100).toFixed(0);
@@ -27,15 +30,17 @@ async function loadCohortData() {
     if (!res.ok) return;
     const data = await res.json();
     cohortListCache = data.cohorts || [];
+    const summary = data.summary || {};
 
     const totalLotes = cohortListCache.length;
-    const totalDisp = cohortListCache.reduce((s, c) => s + Number(c.disparados || 0), 0);
-    const totalPagos = cohortListCache.reduce((s, c) => s + Number(c.total_pagos || 0), 0);
-    const totalVal = cohortListCache.reduce((s, c) => s + Number(c.valor_recuperado || 0), 0);
-    const pctGeral = totalDisp > 0 ? ((totalPagos / totalDisp) * 100).toFixed(1) : '0.0';
+    const totalDisp = summary.total_disparos ?? cohortListCache.reduce((s, c) => s + Number(c.disparados || 0), 0);
+    const baseCobradas = summary.faturas_cobradas || totalDisp;
+    const totalPagos = summary.pagos_unicos ?? cohortListCache.reduce((s, c) => s + Number(c.total_pagos || 0), 0);
+    const totalVal = summary.valor_recuperado_unico ?? cohortListCache.reduce((s, c) => s + Number(c.valor_recuperado || 0), 0);
+    const pctGeral = baseCobradas > 0 ? ((totalPagos / baseCobradas) * 100).toFixed(1) : '0.0';
 
     $('cohortKpiLotes').textContent = totalLotes;
-    $('cohortKpiDisparados').textContent = totalDisp;
+    $('cohortKpiDisparados').textContent = `${baseCobradas} (${totalDisp} envios)`;
     $('cohortKpiPagos').textContent = `${totalPagos} (${pctGeral}%)`;
     $('cohortKpiValor').textContent = totalVal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -306,6 +311,11 @@ async function loadHistoryAndDashboard() {
     const [histRes, dashRes] = await Promise.all([
       fetch('/api/history'),
       fetch(`/api/dashboard?period=${currentPeriod}`)
+    ]);
+    const dashUrl = `/api/dashboard?period=${currentPeriod}${currentBatchFilter ? `&batchId=${encodeURIComponent(currentBatchFilter)}` : ''}`;
+    const [histRes, dashRes] = await Promise.all([
+      fetch('/api/history'),
+      fetch(dashUrl)
     ]);
     if (histRes.ok) {
       const h = await histRes.json();
@@ -701,6 +711,18 @@ function renderDashboard(data) {
   const totalDisparos = k.total_enviados ?? cobrados;
   const recuperados = k.total_recuperados || 0;
   const taxaPag = cobrados > 0 ? ((recuperados / cobrados) * 100).toFixed(1) : '0.0';
+  
+  const batchSelect = $('dashboardBatchFilter');
+  if (batchSelect && Array.isArray(data.batches)) {
+    batchSelect.innerHTML = [
+      `<option value="">Todos os lotes (${data.batches.length})</option>`,
+      ...data.batches.map(b => {
+        const label = `${b.batch_nome} • ${b.template_label} (${b.total_enviados})`;
+        return `<option value="${escapeHtml(b.batch_id)}">${escapeHtml(label)}</option>`;
+      })
+    ].join('');
+    batchSelect.value = currentBatchFilter;
+  }
 
   $('kpiEnviados').textContent = cobrados;
   if ($('kpiDisparosSub')) {
@@ -751,12 +773,27 @@ function renderDashboard(data) {
     : '<li class="sub">Nenhum erro registrado no banco.</li>';
 }
 
+$('dashboardBatchFilter').addEventListener('change', e => {
+  currentBatchFilter = e.target.value;
+  if (currentBatchFilter && currentPeriod !== 'all') {
+    currentPeriod = 'all';
+    document.querySelectorAll('.period-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.period === 'all');
+    });
+  }
+  loadHistoryAndDashboard();
+});
+
 $('btnSyncPayments').addEventListener('click', async () => {
   const btn = $('btnSyncPayments');
   btn.disabled = true;
   btn.textContent = 'Verificando...';
   try {
-    const res = await fetch('/api/dashboard/sync-payments', { method: 'POST' });
+    const res = await fetch('/api/dashboard/sync-payments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ batchId: currentBatchFilter || null })
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar pagamentos.');
     alert(`Verificação concluída!\nVerificados: ${data.verificados}\nNovos pagos: ${data.novosPagos}\nRecuperados pós-disparo: ${data.novosRecuperados}`);

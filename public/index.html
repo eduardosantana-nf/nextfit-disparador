@@ -235,11 +235,16 @@
 
         <div id="dashboardView" class="dashboard-wrap hidden">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
-            <div class="period-pills">
-              <button class="period-btn" data-period="day">Hoje</button>
-              <button class="period-btn" data-period="week">7 dias</button>
-              <button class="period-btn" data-period="month">Este Mês</button>
-              <button class="period-btn active" data-period="all">Tudo</button>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <div class="period-pills">
+                <button class="period-btn" data-period="day">Hoje</button>
+                <button class="period-btn" data-period="week">7 dias</button>
+                <button class="period-btn" data-period="month">Este Mês</button>
+                <button class="period-btn active" data-period="all">Tudo</button>
+              </div>
+              <select id="dashboardBatchFilter" title="Filtrar Dashboard por Lote" style="background:var(--bg-base); color:var(--text-main); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:12px; font-weight:500; max-width:340px;">
+                <option value="">Todos os lotes</option>
+              </select>
             </div>
             <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
               <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
