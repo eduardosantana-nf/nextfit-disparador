@@ -407,24 +407,24 @@ app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) =>
       const percent = total > 0 ? Math.round((current / total) * 100) : 100;
       queue.broadcast('sync_progress', {
         running: true,
+        mode: 'tags',
         current,
         total,
-        pagosAtualizados: 0,
-        inadimplentesAtualizados: 0,
-        mode: 'tags',
         percent,
+        pagosAtualizados,
+        inadimplentesAtualizados,
         novosRecuperados: pagosAtualizados + inadimplentesAtualizados
       });
     }
 
     queue.broadcast('sync_progress', {
       running: false,
-      current: total,
-      pagosAtualizados: 0,
-      inadimplentesAtualizados: 0,
       mode: 'tags',
+      current: total,
       total,
       percent: 100,
+      pagosAtualizados,
+      inadimplentesAtualizados,
       novosRecuperados: pagosAtualizados + inadimplentesAtualizados
     });
 

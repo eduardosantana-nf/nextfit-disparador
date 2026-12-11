@@ -618,13 +618,6 @@ function renderTable(allItems) {
         ? `<span style="background:rgba(139,92,246,0.2); color:#DDD6FE; border:1px solid rgba(139,92,246,0.45); font-size:10px; font-weight:600; padding:1px 6px; border-radius:4px; margin-left:6px;">Multi-unidade (${qtdUnidadesTelefone} unidades)</span>`
         : '';
 
-  $('tableBody').innerHTML = items.map(item => {
-    const multiIdBadge = (item.idTotalOcorrencias && item.idTotalOcorrencias > 1)
-      ? `<span style="background:rgba(245,158,11,0.18); color:#FCD34D; border:1px solid rgba(245,158,11,0.4); font-size:10px; font-weight:700; padding:1px 6px; border-radius:4px; margin-left:6px;">Unidade ${item.idOcorrencia}/${item.idTotalOcorrencias} • Mesmo ID</span>`
-      : (item.telefone && phoneCounts[item.telefone] > 1)
-        ? `<span style="background:rgba(139,92,246,0.2); color:#DDD6FE; border:1px solid rgba(139,92,246,0.45); font-size:10px; font-weight:600; padding:1px 6px; border-radius:4px; margin-left:6px;">Multi-unidade (${phoneCounts[item.telefone]}x)</span>`
-        : '';
-
     let detalhe = '<span class="sub">Pronto para disparo</span>';
     let acoes = '';
     const admUrl = (item.idCadastro && item.idCadastro !== '-')
