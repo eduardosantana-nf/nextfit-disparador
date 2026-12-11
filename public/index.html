@@ -5,14 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Next Fit — Central de Disparos</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
   <div id="loginGate" class="login-gate">
     <div class="login-card">
-      <div class="brand" style="margin-bottom: 18px;">
+      <div class="brand" style="margin-bottom: 20px;">
         <div class="brand-mark">NF</div>
         <div>
           <h1>Central de Disparos</h1>
@@ -27,7 +28,7 @@
         </div>
         <div class="field">
           <label>Senha</label>
-          <input type="password" id="loginPassword" required />
+          <input type="password" id="loginPassword" required placeholder="••••••••••••" />
         </div>
         <div class="field">
           <label>Código Authenticator (2FA)</label>
@@ -45,13 +46,13 @@
         <div class="brand-mark">NF</div>
         <div>
           <h1>Central de Disparos</h1>
-          <span>Retenção & Cobrança</span>
+          <span>Retenção &amp; Cobrança</span>
         </div>
       </div>
 
       <div class="search-box">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input type="text" id="globalSearch" placeholder="Buscar por telefone, nome ou ID..." autocomplete="off" />
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="globalSearch" placeholder="Buscar cliente por telefone, nome ou ID..." autocomplete="off" />
         <div id="searchResults" class="search-dropdown hidden"></div>
       </div>
 
@@ -71,24 +72,24 @@
     <main class="layout">
       <aside class="sidebar">
         <section class="panel">
-          <div class="panel-header" style="margin-bottom:12px;">
+          <div class="panel-header">
             <h2>Carregar Clientes</h2>
           </div>
 
-          <div class="source-switch" style="display:grid; grid-template-columns:1fr 1fr; gap:6px; background:var(--bg-base); padding:4px; border-radius:9px; border:1px solid var(--border); margin-bottom:14px;">
-            <button type="button" class="source-tab active" data-source="powerbi" style="padding:8px 10px; border-radius:6px; font-size:12px; font-weight:600; background:var(--purple-deep); color:var(--lilac-text); border:1px solid var(--purple-main);">
+          <div class="source-switch">
+            <button type="button" class="source-tab active" data-source="powerbi" style="background:var(--purple-deep); color:var(--lilac-text); border-color:var(--purple-main);">
               Power BI
             </button>
-            <button type="button" class="source-tab" data-source="file" style="padding:8px 10px; border-radius:6px; font-size:12px; font-weight:600; background:transparent; color:var(--text-muted); border:1px solid transparent;">
+            <button type="button" class="source-tab" data-source="file" style="background:transparent; color:var(--text-muted); border-color:transparent;">
               Planilha CSV/XLSX
             </button>
           </div>
 
-          <div id="pbiDeviceBox" class="hidden" style="background:rgba(139,92,246,0.12); border:1px solid rgba(139,92,246,0.35); border-radius:10px; padding:12px; font-size:12px; line-height:1.5; margin-bottom:14px;">
-            <div style="font-weight:600; color:#e9d5ff; margin-bottom:4px;">Autorizar Power BI</div>
-            <div>1. Acesse: <a id="pbiVerifyLink" href="https://microsoft.com/devicelogin" target="_blank" style="color:#c084fc; text-decoration:underline;">microsoft.com/devicelogin</a></div>
-            <div>2. Digite o código: <strong id="pbiUserCode" style="font-size:15px; letter-spacing:1px; color:#fff; user-select:all;"></strong></div>
-            <div style="color:var(--text-muted); margin-top:4px;">Aguardando confirmação na Microsoft...</div>
+          <div id="pbiDeviceBox" class="pbi-device-box hidden">
+            <div class="pbi-device-title">Autorizar Microsoft Power BI</div>
+            <div>1. Acesse: <a id="pbiVerifyLink" href="https://microsoft.com/devicelogin" target="_blank">microsoft.com/devicelogin</a></div>
+            <div>2. Digite o código: <strong id="pbiUserCode" class="mono pbi-code"></strong></div>
+            <div class="sub" style="margin-top:6px;">Aguardando confirmação na Microsoft...</div>
           </div>
 
           <form id="uploadForm">
@@ -114,20 +115,20 @@
 
             <div class="field">
               <label>3. Previsão de Cancelamento (De / Até)</label>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                <input type="date" id="dataCancelamentoInicio" title="Data inicial" style="width:100%; min-width:0; padding:8px 6px; font-size:12px;" />
-                <input type="date" id="dataCancelamentoFim" title="Data final" style="width:100%; min-width:0; padding:8px 6px; font-size:12px;" />
+              <div class="grid-2">
+                <input type="date" id="dataCancelamentoInicio" title="Data inicial" />
+                <input type="date" id="dataCancelamentoFim" title="Data final" />
               </div>
             </div>
 
-            <div style="display:grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr); gap:8px; margin-bottom:12px;">
+            <div class="grid-agent-lot">
               <div class="field" style="margin-bottom:0; min-width:0;">
                 <label>Agente</label>
-                <select id="agenteSelect" style="width:100%; min-width:0;"></select>
+                <select id="agenteSelect"></select>
               </div>
               <div class="field" style="margin-bottom:0; min-width:0;">
                 <label>Lote (0 = Todos)</label>
-                <input type="number" id="loteInput" min="0" value="0" class="mono" style="width:100%; min-width:0;" />
+                <input type="number" id="loteInput" min="0" value="0" class="mono" />
               </div>
             </div>
 
@@ -178,38 +179,38 @@
           <button id="btnClear" class="btn-ghost">Limpar sessão</button>
         </div>
 
-        <div id="reviewPanel" class="hidden" style="padding:16px; border-bottom:1px solid var(--border); background:linear-gradient(180deg, rgba(46,16,101,0.32) 0%, rgba(19,19,26,0.95) 100%);">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+        <div id="reviewPanel" class="review-panel hidden">
+          <div class="review-header">
             <div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <span style="background:rgba(124,58,237,0.25); color:#DDD6FE; border:1px solid #7C3AED; font-size:11px; font-weight:700; padding:2px 8px; border-radius:99px;">CONFERÊNCIA PRÉ-DISPARO</span>
-                <strong id="reviewSheetTitle" style="font-size:14px; color:#fff;"></strong>
+              <div class="review-title-row">
+                <span class="review-badge">CONFERÊNCIA PRÉ-DISPARO</span>
+                <strong id="reviewSheetTitle"></strong>
               </div>
-              <div id="reviewSummaryText" class="sub" style="margin-top:4px; font-size:12px;"></div>
+              <div id="reviewSummaryText" class="sub" style="margin-top:6px; font-size:12px;"></div>
             </div>
 
-            <div style="display:flex; gap:8px; align-items:center;">
-              <button type="button" id="btnReviewDiscard" class="btn-danger" style="padding:8px 14px;">Descartar Lista</button>
-              <button type="button" id="btnReviewConfirm" class="btn-approve" style="padding:9px 16px; font-size:13px;">Confirmar e Disparar</button>
+            <div class="review-actions">
+              <button type="button" id="btnReviewDiscard" class="btn-danger">Descartar Lista</button>
+              <button type="button" id="btnReviewConfirm" class="btn-approve">Confirmar e Disparar</button>
             </div>
           </div>
 
-          <div style="display:grid; grid-template-columns: 1.4fr 1fr; gap:14px;">
-            <div style="background:#0B141A; border:1px solid #22303A; border-radius:10px; padding:14px;">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px;">
-                <span style="font-size:11px; font-weight:600; color:#8696A0;">PRÉVIA DA MENSAGEM NO WHATSAPP</span>
-                <div style="display:flex; align-items:center; gap:6px;">
-                  <select id="previewClientSelect" style="background:#111B21; color:#E9EDEF; border:1px solid #2A3942; border-radius:6px; padding:4px 8px; font-size:11px; max-width:210px;"></select>
-                  <button type="button" id="btnEditPreviewTpl" class="btn-ghost" style="font-size:11px; padding:4px 8px; border:1px solid #2A3942; border-radius:6px;">Editar texto</button>
+          <div class="review-grid">
+            <div class="wa-preview-box">
+              <div class="wa-preview-top">
+                <span class="micro-label">PRÉVIA DA MENSAGEM NO WHATSAPP</span>
+                <div class="wa-preview-controls">
+                  <select id="previewClientSelect"></select>
+                  <button type="button" id="btnEditPreviewTpl" class="btn-ghost btn-outline-sm">Editar texto</button>
                 </div>
               </div>
-              <div id="whatsappPreviewBubble" style="background:#005C4B; color:#E9EDEF; border-radius:8px 8px 8px 2px; padding:10px 12px; font-size:12.5px; line-height:1.5; white-space:pre-wrap; word-break:break-word;"></div>
+              <div id="whatsappPreviewBubble" class="wa-bubble"></div>
             </div>
 
-            <div style="background:var(--bg-base); border:1px solid var(--border); border-radius:10px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+            <div class="guru-fields-box">
               <div>
-                <div style="font-size:11px; font-weight:600; color:var(--text-muted); margin-bottom:8px;">CAMPOS PERSONALIZADOS ENVIADOS AO GURU</div>
-                <div id="previewFieldsBox" style="display:flex; flex-direction:column; gap:6px; font-size:12px;"></div>
+                <div class="micro-label" style="margin-bottom:10px;">CAMPOS PERSONALIZADOS ENVIADOS AO GURU</div>
+                <div id="previewFieldsBox" class="guru-fields-list"></div>
               </div>
               <div class="sub" style="font-size:11px;">Clique em <strong>Prévia</strong> em qualquer linha da lista abaixo para simular outro cliente.</div>
             </div>
@@ -234,22 +235,22 @@
         </div>
 
         <div id="dashboardView" class="dashboard-wrap hidden">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
-            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <div class="view-toolbar">
+            <div class="toolbar-group">
               <div class="period-pills">
                 <button class="period-btn" data-period="day">Hoje</button>
                 <button class="period-btn" data-period="week">7 dias</button>
                 <button class="period-btn" data-period="month">Este Mês</button>
                 <button class="period-btn active" data-period="all">Tudo</button>
               </div>
-              <select id="dashboardBatchFilter" title="Filtrar Dashboard por Lote" style="background:var(--bg-base); color:var(--text-main); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:12px; font-weight:500; max-width:340px;">
+              <select id="dashboardBatchFilter" title="Filtrar Dashboard por Lote" class="toolbar-select">
                 <option value="">Todos os lotes</option>
               </select>
             </div>
-            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div class="toolbar-group">
               <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
-              <button id="btnSyncTagsRetroactive" class="btn-secondary" style="padding:8px 12px;">Atualizar Tags (Histórico)</button>
-              <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos</button>
+              <button id="btnSyncTagsRetroactive" class="btn-secondary">Atualizar Tags (Histórico)</button>
+              <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 16px;">Verificar Pagamentos</button>
             </div>
           </div>
 
@@ -267,19 +268,19 @@
             <div class="kpi-card">
               <span>Clientes Cobrados</span>
               <strong id="kpiEnviados" class="mono">0</strong>
-              <small id="kpiDisparosSub" class="sub" style="margin-top:2px;">0 disparos no total</small>
+              <small id="kpiDisparosSub" class="sub">0 disparos no total</small>
             </div>
             <div class="kpi-card">
               <span>Valor Cobrado</span>
               <strong id="kpiValor" class="mono">R$ 0,00</strong>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card kpi-card-success">
               <span>Valor Recuperado</span>
-              <strong id="kpiRecuperado" class="mono" style="color:#10B981;">R$ 0,00</strong>
+              <strong id="kpiRecuperado" class="mono text-emerald">R$ 0,00</strong>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card kpi-card-success">
               <span>Taxa de Pagamento</span>
-              <strong id="kpiTaxaPagamento" class="mono" style="color:#10B981;">0%</strong>
+              <strong id="kpiTaxaPagamento" class="mono text-emerald">0%</strong>
             </div>
             <div class="kpi-card">
               <span>Tempo Médio p/ Pagar</span>
@@ -305,15 +306,15 @@
         </div>
 
         <div id="cohortView" class="dashboard-wrap hidden">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+          <div class="view-toolbar">
             <div>
-              <h2 style="font-size:15px; color:var(--lilac-text);">Evolução de Pagamentos por Lote (Cohort)</h2>
+              <h2 class="section-heading">Evolução de Pagamentos por Lote (Cohort)</h2>
               <div class="sub">Clique em qualquer lote abaixo para ver a curva diária real e a lista de clientes pagos/em aberto.</div>
             </div>
-            <button id="btnRefreshCohort" class="btn-secondary" style="padding:8px 14px;">Atualizar Cohort</button>
+            <button id="btnRefreshCohort" class="btn-secondary">Atualizar Cohort</button>
           </div>
 
-          <div class="kpi-grid" style="grid-template-columns:repeat(4, 1fr); margin-bottom:16px;">
+          <div class="kpi-grid kpi-grid-4">
             <div class="kpi-card">
               <span>Lotes Disparados</span>
               <strong id="cohortKpiLotes" class="mono">0</strong>
@@ -322,38 +323,35 @@
               <span>Clientes Disparados</span>
               <strong id="cohortKpiDisparados" class="mono">0</strong>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card kpi-card-success">
               <span>Total Recuperado (Qtd)</span>
-              <strong id="cohortKpiPagos" class="mono" style="color:#10B981;">0 (0%)</strong>
+              <strong id="cohortKpiPagos" class="mono text-emerald">0 (0%)</strong>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card kpi-card-success">
               <span>Receita Recuperada</span>
-              <strong id="cohortKpiValor" class="mono" style="color:#10B981;">R$ 0,00</strong>
+              <strong id="cohortKpiValor" class="mono text-emerald">R$ 0,00</strong>
             </div>
           </div>
 
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1;">
+          <div class="cohort-filter-bar">
+            <div class="toolbar-group" style="flex:1;">
               <input
                 type="text"
                 id="cohortSearchInput"
+                class="toolbar-input"
                 placeholder="Buscar lote ou data (ex: 11/12, Bloqueado)..."
-                style="background:var(--bg-base); color:var(--text-main); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:12px; min-width:230px;"
               />
-              <select
-                id="cohortTemplateFilter"
-                style="background:var(--bg-base); color:var(--text-main); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:12px; max-width:260px;"
-              >
+              <select id="cohortTemplateFilter" class="toolbar-select" style="max-width:260px;">
                 <option value="">Todos os templates</option>
               </select>
-              <span id="cohortCountLabel" class="sub" style="margin-left:4px;"></span>
+              <span id="cohortCountLabel" class="sub"></span>
             </div>
-            <button type="button" id="btnToggleCohortExpand" class="btn-secondary" style="padding:6px 12px; font-size:12px;">
+            <button type="button" id="btnToggleCohortExpand" class="btn-secondary btn-compact">
               Expandir tabela
             </button>
           </div>
 
-          <div id="cohortTableWrap" class="table-wrap sticky-table" style="border:1px solid var(--border); border-radius:10px; margin-bottom:18px; max-height:285px; overflow-y:auto;">
+          <div id="cohortTableWrap" class="table-wrap sticky-table cohort-table-box">
             <table>
               <thead>
                 <tr>
@@ -376,19 +374,19 @@
           </div>
 
           <div id="cohortDetailCard" class="chart-card hidden">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:14px;">
+            <div class="view-toolbar" style="margin-bottom:14px;">
               <div>
-                <h3 id="cohortDetailTitle" style="margin-bottom:2px;">Detalhes do Lote</h3>
+                <h3 id="cohortDetailTitle" style="margin-bottom:3px;">Detalhes do Lote</h3>
                 <div id="cohortDetailSub" class="sub"></div>
               </div>
-              <button id="btnSyncCohortBatch" class="btn-primary" style="width:auto; padding:8px 14px;">Verificar Pagamentos deste Lote</button>
+              <button id="btnSyncCohortBatch" class="btn-primary" style="width:auto; padding:8px 16px;">Verificar Pagamentos deste Lote</button>
             </div>
 
-            <div style="margin-bottom:16px;">
+            <div style="margin-bottom:18px;">
               <canvas id="cohortCurveChart" height="90"></canvas>
             </div>
 
-            <div class="table-wrap" style="border:1px solid var(--border); border-radius:8px; max-height:360px; overflow-y:auto;">
+            <div class="table-wrap sticky-table sub-table-box">
               <table>
                 <thead>
                   <tr>
