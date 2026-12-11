@@ -60,20 +60,39 @@ async function getPersistentBrowserSession() {
 
 function parseCookieStringToMap(raw) {
   const jar = new Map();
-  const str = String(raw || '').trim().replace(/^["']|["']$/g, '');
+  let str = String(raw || '').trim().replace(/^["']|["']$/g, '');
   if (!str) return jar;
 
-  if (!str.includes('=')) {
-    jar.set('session', str);
+  // Remove prefixo "Cookie:" caso tenha sido copiado do cabeçalho Network
+  str = str.replace(/^cookie:\s*/i, '').trim();
+
+  // Caso 1: Contém "session=" explicitamente (ex: "session=.eJz..." ou "_BEAMER=...; session=.eJz...")
+  const sessionMatch = str.match(/(?:^|[;\s])session=([^\s;]+)/);
+  if (sessionMatch && sessionMatch[1]) {
+    if (str.includes(';')) {
+      for (const part of str.split(';')) {
+        const idx = part.indexOf('=');
+        if (idx <= 0) continue;
+        const name = part.slice(0, idx).trim();
+        const val = part.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
+        if (name && val) jar.set(name, val);
+      }
+    }
+    jar.set('session', sessionMatch[1].replace(/^["']|["']$/g, ''));
     return jar;
   }
 
-  for (const part of str.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const name = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim().replace(/^["']|["']$/g, '');
-    if (name && val) jar.set(name, val);
+  // Caso 2: Linha copiada da tabela DevTools -> Application -> Cookies ("session\t.eJz...")
+  const tabMatch = str.match(/^session\s+([^\s;]+)/i);
+  if (tabMatch && tabMatch[1]) {
+    jar.set('session', tabMatch[1].replace(/^["']|["']$/g, ''));
+    return jar;
+  }
+
+  // Caso 3: Valor puro do cookie (ex: ".eJzFWG..." mesmo que termine com "=" ou "==")
+  const rawToken = str.split(/\s+/)[0].replace(/^["']|["']$/g, '');
+  if (rawToken) {
+    jar.set('session', rawToken);
   }
   return jar;
 }
@@ -237,9 +256,11 @@ function getAuthStatus() {
 }
 
 async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
-  if (!jar.size) throw new Error('Nenhum cookie de sessão informado.');
+  const sessionVal = jar.get('session');
+  if (!sessionVal || sessionVal.length < 20) {
+    throw new Error('Cookie session inválido ou incompleto. Copie o valor do cookie "session" no navegador logado no ChatGuru.');
+  }
 
-  // Valida diretamente na API de chats (sem chamar GET /chats, que exige sessão fresca de navegador)
   const testRes = await fetch(`${CG_BASE}/chatlist/store`, {
     method: 'POST',
     headers: {
@@ -276,7 +297,7 @@ async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
   try { json = JSON.parse(text); } catch {}
 
   if (!testRes.ok || !json || !Array.isArray(json.chats)) {
-    throw new Error('Cookie session inválido ou expirado. Copie novamente o valor de "session" no navegador logado no ChatGuru.');
+    throw new Error(`Cookie session expirado ou recusado (HTTP ${testRes.status}). Atualize a página do ChatGuru (F5) e copie o novo valor de "session".`);
   }
 
   mergeResponseCookies(testRes, jar);
@@ -299,14 +320,12 @@ async function validateAndSaveJar(jar, label = 'ChatGuru Web') {
 }
 
 async function loginChatGuru({ email, password, twoFactorCode, sessionCookie } = {}) {
-  // Opção A: Cookie session direto (não exige 2FA e não desconecta a aba aberta)
   if (sessionCookie && String(sessionCookie).trim()) {
     pending2fa = null;
     const jar = parseCookieStringToMap(sessionCookie);
     return validateAndSaveJar(jar, String(email || '').trim() || 'Sessão ChatGuru');
   }
 
-  // Opção B: Etapa 2 — Envio do código 2FA
   if (twoFactorCode && String(twoFactorCode).trim()) {
     if (!pending2fa) {
       throw new Error('A sessão de verificação 2FA expirou. Clique em Conectar novamente.');
@@ -354,7 +373,6 @@ async function loginChatGuru({ email, password, twoFactorCode, sessionCookie } =
     return validateAndSaveJar(finishedJar, finishedEmail);
   }
 
-  // Opção C: Etapa 1 — Login com e-mail e senha
   pending2fa = null;
   const targetEmail = String(email || '').trim();
   const targetPassword = String(password || '');
@@ -423,7 +441,7 @@ async function loginChatGuru({ email, password, twoFactorCode, sessionCookie } =
 
     if (alertText) throw new Error(`ChatGuru: ${alertText}`);
     if (hasCaptcha) {
-      throw new Error('O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo acima.');
+      throw new Error('O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo abaixo.');
     }
     throw new Error('E-mail ou senha inválidos no ChatGuru.');
   }
@@ -520,7 +538,6 @@ async function listarAgentes() {
   const map = await getSavedAgentsMap();
   let updated = false;
 
-  // Tenta resolver nomes sem derrubar a sessão caso /chats redirecione
   if (cgState.cookieHeader) {
     try {
       const res = await fetch(`${CG_BASE}/chats`, {
