@@ -126,6 +126,7 @@ async function fetchFollowWithJar(startUrl, options = {}, jar = new Map()) {
     currentMethod = 'GET';
     currentBody = undefined;
     delete currentHeaders['Content-Type'];
+    delete currentHeaders['Origin'];
     currentHeaders.Accept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
   }
 
@@ -251,11 +252,11 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
   const html = await pageRes.text();
   const hiddenFields = extractHiddenInputs(html);
 
-  const form = new URLSearchParams({
+  const encodedPairs = Object.entries({
     ...hiddenFields,
     email: targetEmail,
     password: targetPassword
-  });
+  }).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`);
 
   // 2. POST /login seguindo todos os redirecionamentos mantendo o cookie jar completo
   const { res: finalRes, finalUrl } = await fetchFollowWithJar(
@@ -268,18 +269,26 @@ async function loginChatGuru({ email, password, sessionCookie } = {}) {
         'Origin': CG_BASE,
         'Referer': `${CG_BASE}/login`
       },
-      body: form.toString()
+      body: encodedPairs.join('&')
     },
     jar
   );
 
   if (finalUrl.includes('/login')) {
     const respHtml = await finalRes.text().catch(() => '');
+    const alertMatch = respHtml.match(/<div[^>]*class=["'][^"']*alert[^"']*["'][^>]*>([\s\S]*?)<\/div>/i);
+    const alertText = alertMatch
+      ? alertMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
     const hasCaptcha = /recaptcha|g-recaptcha|hcaptcha/i.test(respHtml);
+
+    if (alertText) {
+      throw new Error(`ChatGuru: ${alertText}`);
+    }
     throw new Error(
       hasCaptcha
         ? 'O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo abaixo.'
-        : 'Não foi possível concluir o login no ChatGuru (verifique e-mail/senha ou cole o cookie session).'
+        : 'E-mail ou senha inválidos no ChatGuru (confira se o navegador não preencheu a senha do ADM).'
     );
   }
 

@@ -501,19 +501,19 @@
         <h3 style="font-size:15px;">Conectar ChatGuru Web</h3>
         <button type="button" id="btnCloseCgModal" class="close-modal">&times;</button>
       </div>
-      <p class="modal-desc">Conecte sua conta do <strong>s22.chatguru.app</strong> para ler os chats e áudios dos atendentes.</p>
-      <form id="cgLoginForm">
+      <p class="modal-desc">Conecte uma conta do <strong>s22.chatguru.app</strong> para ler os chats e áudios dos atendentes. A sessão fica salva para toda a equipe.</p>
+      <form id="cgLoginForm" autocomplete="off">
         <div class="field">
           <label>E-mail do ChatGuru</label>
-          <input type="email" id="cgEmailInput" placeholder="seu.email@nextfit.com.br" />
+          <input type="email" id="cgEmailInput" name="cg_web_email" autocomplete="off" placeholder="conta.auditoria@nextfit.com.br" />
         </div>
         <div class="field">
           <label>Senha do ChatGuru</label>
-          <input type="password" id="cgPasswordInput" placeholder="••••••••" />
+          <input type="password" id="cgPasswordInput" name="cg_web_pass" autocomplete="new-password" placeholder="••••••••" />
         </div>
         <div class="field">
           <label>Ou cole o Cookie <span class="mono">session</span> (opcional, caso peça Captcha)</label>
-          <input type="text" id="cgCookieInput" class="mono" placeholder="session=.eJzFWF..." />
+          <input type="text" id="cgCookieInput" name="cg_web_cookie" autocomplete="off" class="mono" placeholder="session=.eJzFWF..." />
         </div>
         <div id="cgLoginError" class="error-msg hidden"></div>
         <button type="submit" class="btn-primary" id="btnSubmitCgLogin">Conectar ChatGuru</button>
