@@ -4,6 +4,9 @@ const multer = require('multer');
 const { parse } = require('csv-parse/sync');
 const XLSX = require('xlsx');
 
+const cgWeb = require('./services/chatguru-web');
+const aiCoach = require('./services/ai-coach');
+
 const db = require('./services/database');
 const nextfit = require('./services/nextfit');
 const queue = require('./services/queue');
@@ -503,6 +506,107 @@ app.get('/api/search', requireAuth, async (req, res) => {
   }
 });
 
+app.get('/api/chatguru-web/status', requireAuth, (req, res) => {
+  res.json(cgWeb.getAuthStatus());
+});
+
+app.post('/api/chatguru-web/login', requireAuth, async (req, res) => {
+  try {
+    const status = await cgWeb.loginChatGuru(req.body);
+    res.json({ ok: true, status });
+  } catch (err) {
+    res.status(401).json({ error: err.message });
+  }
+});
+
+app.post('/api/chatguru-web/logout', requireAuth, async (req, res) => {
+  await cgWeb.logoutChatGuru();
+  res.json({ ok: true });
+});
+
+app.get('/api/chatguru-web/agents', requireAuth, async (req, res) => {
+  try {
+    const agents = await cgWeb.listarAgentes();
+    res.json({ agents });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/chatguru-web/agents', requireAuth, async (req, res) => {
+  try {
+    const agents = await cgWeb.adicionarAgente(req.body.id, req.body.nome);
+    res.json({ ok: true, agents });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/ai-coach/state', requireAuth, async (req, res) => {
+  try {
+    const agentId = String(req.query.agentId || '').trim() || null;
+    const [config, knowledgeBase, audits, agents] = await Promise.all([
+      aiCoach.getConfigStatus(),
+      db.getLatestAiKnowledgeBase(),
+      db.getAiAuditsByAgent(agentId, 40),
+      cgWeb.listarAgentes()
+    ]);
+    res.json({
+      cgAuth: cgWeb.getAuthStatus(),
+      config,
+      knowledgeBase,
+      audits,
+      agents
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/ai-coach/audits', requireAuth, async (req, res) => {
+  try {
+    const agentId = String(req.query.agentId || '').trim() || null;
+    const audits = await db.getAiAuditsByAgent(agentId, 40);
+    res.json({ audits });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/ai-coach/gemini-key', requireAuth, async (req, res) => {
+  try {
+    const status = await aiCoach.saveGeminiApiKey(req.body.apiKey);
+    res.json({ ok: true, ...status });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/ai-coach/update-knowledge', requireAuth, async (req, res) => {
+  try {
+    const maxChats = Math.min(25, Math.max(5, Number(req.body?.maxChats || 15)));
+    const kb = await aiCoach.atualizarBaseConhecimento(maxChats);
+    res.json({ ok: true, knowledgeBase: kb });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/ai-coach/audit', requireAuth, async (req, res) => {
+  try {
+    const { agentId, agentName, maxChats } = req.body;
+    if (!agentId) return res.status(400).json({ error: 'Selecione o agente que deseja auditar.' });
+    const audit = await aiCoach.auditarAgente(
+      String(agentId),
+      String(agentName || 'Agente'),
+      Math.min(25, Math.max(5, Number(maxChats || 15)))
+    );
+    res.json({ ok: true, audit });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -514,5 +618,6 @@ app.get('/api/events', (req, res) => {
 db.initDB().then(async () => {
   await nextfit.initAuth();
   await powerbi.initAuth();
+  await cgWeb.initAuth();
   app.listen(PORT, () => console.log(`Servidor Next Fit Disparador rodando na porta ${PORT}`));
 });

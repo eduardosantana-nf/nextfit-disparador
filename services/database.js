@@ -263,6 +263,30 @@ async function initDB() {
       WHERE (d.fatura_id IS NULL OR d.fatura_id = '')
         AND d.id_cadastro = sub.id_cadastro
         AND DATE_TRUNC('month', d.enviado_em AT TIME ZONE 'America/Sao_Paulo') = sub.mes;
+
+      CREATE TABLE IF NOT EXISTS ai_knowledge_base (
+        id SERIAL PRIMARY KEY,
+        reference_agent_id VARCHAR(60),
+        reference_agent_name TEXT,
+        chats_analyzed INT DEFAULT 0,
+        audios_analyzed INT DEFAULT 0,
+        analyzed_chat_ids JSONB DEFAULT '[]'::jsonb,
+        playbook_json JSONB,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      ALTER TABLE ai_knowledge_base ADD COLUMN IF NOT EXISTS analyzed_chat_ids JSONB DEFAULT '[]'::jsonb;
+
+      CREATE TABLE IF NOT EXISTS ai_agent_audits (
+        id SERIAL PRIMARY KEY,
+        agent_id VARCHAR(60),
+        agent_name TEXT,
+        chats_analyzed INT DEFAULT 0,
+        audios_analyzed INT DEFAULT 0,
+        score_geral INT DEFAULT 0,
+        report_json JSONB,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_ai_audits_agent_id ON ai_agent_audits (agent_id, created_at DESC);
     `);
     console.log('[DB] Conectado ao PostgreSQL (schema atualizado).');
   } else {
@@ -849,6 +873,113 @@ async function clearNamedAuthSession(sessionId) {
   if (fs.existsSync(f)) fs.unlinkSync(f);
 }
 
+async function saveAiKnowledgeBase({ referenceAgentId, referenceAgentName, chatsAnalyzed, audiosAnalyzed, analyzedChatIds, playbookJson }) {
+  if (pool) {
+    const res = await pool.query(
+      `INSERT INTO ai_knowledge_base (reference_agent_id, reference_agent_name, chats_analyzed, audios_analyzed, analyzed_chat_ids, playbook_json, updated_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, NOW())
+       RETURNING *`,
+      [
+        referenceAgentId,
+        referenceAgentName,
+        chatsAnalyzed,
+        audiosAnalyzed,
+        JSON.stringify(analyzedChatIds || []),
+        JSON.stringify(playbookJson)
+      ]
+    );
+    return res.rows[0];
+  }
+  const item = {
+    id: Date.now(),
+    reference_agent_id: referenceAgentId,
+    reference_agent_name: referenceAgentName,
+    chats_analyzed: chatsAnalyzed,
+    audios_analyzed: audiosAnalyzed,
+    analyzed_chat_ids: analyzedChatIds || [],
+    playbook_json: playbookJson,
+    updated_at: new Date().toISOString()
+  };
+  fs.writeFileSync(path.join(DATA_DIR, 'ai_kb.json'), JSON.stringify(item, null, 2), 'utf8');
+  return item;
+}
+
+async function getLatestAiKnowledgeBase() {
+  if (pool) {
+    const res = await pool.query(`SELECT * FROM ai_knowledge_base ORDER BY updated_at DESC LIMIT 1`);
+    return res.rows[0] || null;
+  }
+  try {
+    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'ai_kb.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function saveAiAgentAudit({ agentId, agentName, chatsAnalyzed, audiosAnalyzed, scoreGeral, reportJson }) {
+  if (pool) {
+    const res = await pool.query(
+      `INSERT INTO ai_agent_audits (agent_id, agent_name, chats_analyzed, audios_analyzed, score_geral, report_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, NOW())
+       RETURNING *`,
+      [agentId, agentName, chatsAnalyzed, audiosAnalyzed, scoreGeral, JSON.stringify(reportJson)]
+    );
+    return res.rows[0];
+  }
+  const f = path.join(DATA_DIR, 'ai_audits.json');
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+  const item = {
+    id: Date.now(),
+    agent_id: agentId,
+    agent_name: agentName,
+    chats_analyzed: chatsAnalyzed,
+    audios_analyzed: audiosAnalyzed,
+    score_geral: scoreGeral,
+    report_json: reportJson,
+    created_at: new Date().toISOString()
+  };
+  list.unshift(item);
+  fs.writeFileSync(f, JSON.stringify(list.slice(0, 100), null, 2), 'utf8');
+  return item;
+}
+
+async function getLatestAiAgentAudit(agentId) {
+  if (!agentId) return null;
+  if (pool) {
+    const res = await pool.query(
+      `SELECT * FROM ai_agent_audits WHERE agent_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [String(agentId)]
+    );
+    return res.rows[0] || null;
+  }
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'ai_audits.json'), 'utf8'));
+    return list.find(a => String(a.agent_id) === String(agentId)) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function getAiAuditsByAgent(agentId = null, limit = 40) {
+  if (pool) {
+    const res = await pool.query(
+      `SELECT * FROM ai_agent_audits
+       WHERE ($1::varchar IS NULL OR agent_id = $1)
+       ORDER BY created_at DESC
+       LIMIT $2`,
+      [agentId || null, limit]
+    );
+    return res.rows;
+  }
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'ai_audits.json'), 'utf8'));
+    return (agentId ? list.filter(a => String(a.agent_id) === String(agentId)) : list).slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   initDB,
   findLastSentByPhone,
@@ -870,5 +1001,10 @@ module.exports = {
   saveDispatchBatch,
   getSentKeysSet,
   getPendingRetroactiveTagSync,
-  markRetroactiveTagApplied
+  markRetroactiveTagApplied,
+  saveAiKnowledgeBase,
+  getLatestAiKnowledgeBase,
+  saveAiAgentAudit,
+  getLatestAiAgentAudit,
+  getAiAuditsByAgent
 };

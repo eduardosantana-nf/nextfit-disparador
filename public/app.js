@@ -354,6 +354,18 @@ function connectSSE() {
       $('syncProgressPct').textContent = '100%';
       setTimeout(() => box.classList.add('hidden'), 1200);
     }
+  evt.addEventListener('ai_progress', e => {
+    const p = JSON.parse(e.data);
+    const box = $('aiProgressBox');
+    if (!box) return;
+    if (p.running) {
+      box.classList.remove('hidden');
+      $('aiProgressLabel').textContent = p.step || 'Analisando conversas...';
+      $('aiProgressPct').textContent = `${p.percent || 0}%`;
+      $('aiProgressFill').style.width = `${p.percent || 0}%`;
+    } else {
+      box.classList.add('hidden');
+    }
   });
 }
 
@@ -401,6 +413,7 @@ function updateAuthUI(auth) {
     $('appShell').classList.remove('hidden');
     $('authLabel').textContent = auth.userEmail;
     refreshPbiStatus();
+    refreshCgWebStatus();
     loadHistoryAndDashboard();
   } else {
     $('loginGate').classList.remove('hidden');
@@ -872,6 +885,7 @@ document.querySelectorAll('.tab').forEach(btn => {
     $('tableView').classList.add('hidden');
     $('dashboardView').classList.add('hidden');
     $('cohortView').classList.add('hidden');
+    $('coachingView').classList.add('hidden');
 
     if (currentTab === 'dashboard') {
       $('dashboardView').classList.remove('hidden');
@@ -879,6 +893,9 @@ document.querySelectorAll('.tab').forEach(btn => {
     } else if (currentTab === 'cohort') {
       $('cohortView').classList.remove('hidden');
       loadCohortData();
+    } else if (currentTab === 'coaching') {
+      $('coachingView').classList.remove('hidden');
+      loadCoachingState();
     } else {
       $('tableView').classList.remove('hidden');
       render();
@@ -1117,6 +1134,547 @@ $('pbiPill').addEventListener('click', async () => {
 
 document.addEventListener('click', e => {
   if (!e.target.closest('.search-box')) $('searchResults').classList.add('hidden');
+});
+
+let cachedAuditsList = [];
+let currentRenderedAudit = null;
+
+function formatarDataHoraBR(iso) {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+async function refreshCgWebStatus() {
+  const res = await fetch('/api/chatguru-web/status');
+  if (!res.ok) return;
+  const data = await res.json();
+  const pill = $('cgWebPill');
+  const text = $('cgWebText');
+  if (data.connected) {
+    pill.classList.add('connected');
+    text.textContent = `Guru: ${data.userEmail || 'Conectado'}`;
+  } else {
+    pill.classList.remove('connected');
+    text.textContent = 'Conectar ChatGuru';
+  }
+}
+
+$('cgWebPill').addEventListener('click', async () => {
+  const res = await fetch('/api/chatguru-web/status');
+  const data = await res.json();
+  if (data.connected) {
+    if (confirm(`Deseja desconectar a sessão web do ChatGuru (${data.userEmail})?`)) {
+      await fetch('/api/chatguru-web/logout', { method: 'POST' });
+      await refreshCgWebStatus();
+    }
+    return;
+  }
+  $('cgLoginError').classList.add('hidden');
+  $('cgLoginModal').classList.remove('hidden');
+});
+
+$('btnCloseCgModal').addEventListener('click', () => $('cgLoginModal').classList.add('hidden'));
+
+$('cgLoginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('cgLoginError').classList.add('hidden');
+  const btn = $('btnSubmitCgLogin');
+  btn.disabled = true;
+  btn.textContent = 'Conectando...';
+  try {
+    const res = await fetch('/api/chatguru-web/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: $('cgEmailInput').value,
+        password: $('cgPasswordInput').value,
+        sessionCookie: $('cgCookieInput').value
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Falha ao conectar no ChatGuru');
+    $('cgLoginModal').classList.add('hidden');
+    $('cgPasswordInput').value = '';
+    $('cgCookieInput').value = '';
+    await refreshCgWebStatus();
+    if (currentTab === 'coaching') await loadCoachingState();
+  } catch (err) {
+    $('cgLoginError').textContent = err.message;
+    $('cgLoginError').classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Conectar ChatGuru';
+  }
+});
+
+$('btnAddAgentModal').addEventListener('click', () => $('addAgentModal').classList.remove('hidden'));
+$('btnCloseAddAgentModal').addEventListener('click', () => $('addAgentModal').classList.add('hidden'));
+
+$('addAgentForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = $('newAgentIdInput').value.trim();
+  const nome = $('newAgentNameInput').value.trim();
+  const res = await fetch('/api/chatguru-web/agents', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, nome })
+  });
+  const data = await res.json();
+  if (!res.ok) return alert(data.error || 'Erro ao adicionar agente');
+  $('newAgentIdInput').value = '';
+  $('newAgentNameInput').value = '';
+  $('addAgentModal').classList.add('hidden');
+  await loadCoachingState();
+  $('auditAgentSelect').value = id;
+  await loadAuditsForSelectedAgent();
+});
+
+$('btnOpenGeminiKey').addEventListener('click', () => {
+  $('geminiKeyBanner').classList.toggle('hidden');
+});
+
+$('btnSaveGeminiKey').addEventListener('click', async () => {
+  const apiKey = $('geminiApiKeyInput').value.trim();
+  if (!apiKey) return alert('Cole a chave da API do Gemini.');
+  const res = await fetch('/api/ai-coach/gemini-key', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ apiKey })
+  });
+  const data = await res.json();
+  if (!res.ok) return alert(data.error || 'Erro ao salvar chave');
+  $('geminiApiKeyInput').value = '';
+  $('geminiKeyBanner').classList.add('hidden');
+  alert('Chave do Google Gemini salva com sucesso!');
+});
+
+function renderKnowledgeBase(kb) {
+  if (!kb || !kb.playbook_json) {
+    $('kbMetaSub').textContent = 'Nenhuma base treinada ainda.';
+    return;
+  }
+  const p = kb.playbook_json;
+  const dt = formatarDataHoraBR(kb.updated_at);
+  $('kbMetaSub').textContent = `Atualizado em ${dt} • ${kb.chats_analyzed} chats e ${kb.audios_analyzed} áudios acumulados`;
+
+  const pilaresHtml = (p.pilares_reversao || []).map(pl => `
+    <div style="margin-bottom:8px;">
+      <strong>• ${escapeHtml(pl.titulo)}:</strong> ${escapeHtml(pl.descricao)}
+      ${pl.exemplo_real ? `<div class="sub" style="margin-top:2px;">Ex.: "${escapeHtml(pl.exemplo_real)}"</div>` : ''}
+    </div>`).join('');
+
+  const objecoesHtml = (p.contorno_objecoes || []).map(o => `
+    <div style="margin-bottom:10px;">
+      <strong>Objeção: ${escapeHtml(o.objecao)}</strong>
+      <div class="sub">${escapeHtml(o.como_ele_responde)}</div>
+      ${o.script_modelo ? `<div class="script-quote" style="margin-top:4px;">${escapeHtml(o.script_modelo)}</div>` : ''}
+    </div>`).join('');
+
+  const regrasHtml = (p.regras_de_ouro || []).map(r => `<div>✓ ${escapeHtml(r)}</div>`).join('');
+
+  $('kbContentBox').innerHTML = `
+    <div class="coach-block">
+      <h4>Resumo do Estilo Benchmark</h4>
+      <div>${escapeHtml(p.resumo_executivo || '')}</div>
+    </div>
+    <div class="coach-block">
+      <h4>Pilares de Reversão</h4>
+      ${pilaresHtml || '<div class="sub">—</div>'}
+    </div>
+    <div class="coach-block">
+      <h4>Contorno de Objeções &amp; Scripts</h4>
+      ${objecoesHtml || '<div class="sub">—</div>'}
+    </div>
+    <div class="coach-block">
+      <h4>Regras de Ouro</h4>
+      ${regrasHtml || '<div class="sub">—</div>'}
+    </div>
+  `;
+}
+
+function buildAuditMarkdown(audit) {
+  const r = audit.report_json || {};
+  const dataFmt = formatarDataHoraBR(audit.created_at);
+  const ev = r.evolucao || {};
+
+  const lines = [
+    `# Auditoria de Retenção — ${audit.agent_name}`,
+    `**Data/Hora:** ${dataFmt} | **Score IA:** ${audit.score_geral}/100 | **Amostra:** ${audit.chats_analyzed} chats e ${audit.audios_analyzed} áudios`,
+    ``,
+    `## Diagnóstico Geral`,
+    `${r.diagnostico_geral || ''}`,
+    ``
+  ];
+
+  if (ev.tem_historico) {
+    const sinal = ev.delta_score > 0 ? `+${ev.delta_score}` : `${ev.delta_score}`;
+    lines.push(
+      `## Evolução vs. Análise Anterior (${ev.data_auditoria_anterior} • Score ${ev.score_anterior} -> ${audit.score_geral} [${sinal} pts])`,
+      `${ev.resumo_evolucao || ''}`,
+      ``,
+      `### O que melhorou`,
+      ...(ev.o_que_melhorou || []).map(i => `- ${i}`),
+      ``,
+      `### O que piorou ou persistiu`,
+      ...(ev.o_que_piorou_ou_persistiu || []).map(i => `- ${i}`),
+      ``
+    );
+  }
+
+  lines.push(
+    `## Pontos Fortes`,
+    ...(r.pontos_fortes || []).map(p => `- ${p}`),
+    ``,
+    `## Gaps vs. Central de Conhecimento`,
+    ...(r.gaps_principais || []).map(g => `- **${g.gap}**: ${g.impacto} -> *Como corrigir:* ${g.como_corrigir}`),
+    ``,
+    `## Plano de Ação Semanal`,
+    ...(r.plano_acao_semanal || []).map((a, idx) => `${idx + 1}. ${a}`),
+    ``,
+    `## Análise Conversa por Conversa`,
+    ...(r.analise_por_chat || []).flatMap(c => [
+      `### ${c.cliente_nome} [${(c.avaliacao || '').toUpperCase()}]`,
+      `- **O que aconteceu:** ${c.o_que_aconteceu}`,
+      `- **Melhoria sugerida:** ${c.o_que_melhorar}`,
+      c.mensagem_sugerida ? `- **Script sugerido:** "${c.mensagem_sugerida}"` : '',
+      ``
+    ])
+  );
+
+  return lines.join('\n');
+}
+
+window.downloadAuditMarkdown = () => {
+  if (!currentRenderedAudit) return;
+  const md = buildAuditMarkdown(currentRenderedAudit);
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const slug = String(currentRenderedAudit.agent_name || 'agente').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const dt = formatarDataHoraBR(currentRenderedAudit.created_at).replace(/[/: ]+/g, '-');
+  a.href = url;
+  a.download = `auditoria-${slug}-${dt}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+window.copyAudit1on1 = async btn => {
+  if (!currentRenderedAudit) return;
+  const r = currentRenderedAudit.report_json || {};
+  const ev = r.evolucao || {};
+  const dataFmt = formatarDataHoraBR(currentRenderedAudit.created_at);
+  const deltaTxt = ev.tem_historico
+    ? ` (${ev.delta_score >= 0 ? `+${ev.delta_score}` : ev.delta_score} pts vs. ${ev.data_auditoria_anterior})`
+    : '';
+
+  const texto = [
+    `*Feedback de Retenção — ${currentRenderedAudit.agent_name}* (${dataFmt})`,
+    `*Score IA:* ${currentRenderedAudit.score_geral}/100${deltaTxt}`,
+    ``,
+    `*Pontos Fortes:*`,
+    ...(r.pontos_fortes || []).map(p => `• ${p}`),
+    ``,
+    `*Pontos de Melhoria:*`,
+    ...(r.gaps_principais || []).map(g => `• *${g.gap}:* ${g.como_corrigir}`),
+    ``,
+    `*Foco da Semana:*`,
+    ...(r.plano_acao_semanal || []).map(a => `• ${a}`)
+  ].join('\n');
+
+  await navigator.clipboard.writeText(texto);
+  const orig = btn.textContent;
+  btn.textContent = 'Copiado ✓';
+  setTimeout(() => { btn.textContent = orig; }, 1800);
+};
+
+window.exportAuditPdf = () => {
+  if (!currentRenderedAudit) return;
+  const r = currentRenderedAudit.report_json || {};
+  const ev = r.evolucao || {};
+  const dataFmt = formatarDataHoraBR(currentRenderedAudit.created_at);
+  const win = window.open('', '_blank', 'width=920,height=780');
+  if (!win) return alert('Permita pop-ups no navegador para exportar o PDF.');
+
+  const evolucaoSection = ev.tem_historico ? `
+    <div class="box">
+      <h3>Evolução vs. Análise Anterior (${escapeHtml(ev.data_auditoria_anterior)} • Score ${ev.score_anterior} → ${currentRenderedAudit.score_geral})</h3>
+      <p>${escapeHtml(ev.resumo_evolucao || '')}</p>
+      <div class="grid2">
+        <div><strong>O que melhorou:</strong><ul>${(ev.o_que_melhorou || []).map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+        <div><strong>O que piorou ou persistiu:</strong><ul>${(ev.o_que_piorou_ou_persistiu || []).map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+      </div>
+    </div>` : '';
+
+  win.document.write(`
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <head>
+      <meta charset="UTF-8" />
+      <title>Auditoria IA — ${escapeHtml(currentRenderedAudit.agent_name)}</title>
+      <style>
+        body { font-family: Arial, sans-serif; color: #111827; padding: 28px; line-height: 1.5; }
+        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #6D28D9; padding-bottom: 12px; margin-bottom: 18px; }
+        .score { font-size: 28px; font-weight: bold; color: #6D28D9; }
+        .box { border: 1px solid #E5E7EB; border-radius: 8px; padding: 14px; margin-bottom: 14px; background: #F9FAFB; }
+        .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+        h1 { font-size: 20px; margin: 0; }
+        h3 { font-size: 14px; margin: 0 0 8px; color: #4C1D95; }
+        ul { margin: 6px 0 0 18px; padding: 0; }
+        li { margin-bottom: 4px; font-size: 13px; }
+        .chat { border: 1px solid #E5E7EB; border-radius: 8px; padding: 12px; margin-bottom: 10px; page-break-inside: avoid; }
+        .script { background: #ECFDF5; border-left: 3px solid #10B981; padding: 8px; margin-top: 6px; font-size: 12.5px; white-space: pre-wrap; }
+      </style>
+    </head>
+    <body>
+      <div class="header">
+        <div>
+          <h1>Relatório de Coaching IA — ${escapeHtml(currentRenderedAudit.agent_name)}</h1>
+          <div>Gerado em ${escapeHtml(dataFmt)} • ${currentRenderedAudit.chats_analyzed} chats e ${currentRenderedAudit.audios_analyzed} áudios</div>
+        </div>
+        <div class="score">${currentRenderedAudit.score_geral}/100</div>
+      </div>
+      <div class="box"><h3>Diagnóstico Geral</h3><p>${escapeHtml(r.diagnostico_geral || '')}</p></div>
+      ${evolucaoSection}
+      <div class="grid2">
+        <div class="box"><h3>Pontos Fortes</h3><ul>${(r.pontos_fortes || []).map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+        <div class="box"><h3>Gaps vs. Central de Conhecimento</h3><ul>${(r.gaps_principais || []).map(g => `<li><strong>${escapeHtml(g.gap)}:</strong> ${escapeHtml(g.como_corrigir)}</li>`).join('')}</ul></div>
+      </div>
+      <div class="box"><h3>Plano de Ação Semanal</h3><ul>${(r.plano_acao_semanal || []).map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>
+      <h3>Análise Conversa por Conversa</h3>
+      ${(r.analise_por_chat || []).map(c => `
+        <div class="chat">
+          <strong>${escapeHtml(c.cliente_nome)} (${escapeHtml(c.avaliacao || '')})</strong>
+          <div>${escapeHtml(c.o_que_aconteceu)}</div>
+          <div><strong>Melhoria:</strong> ${escapeHtml(c.o_que_melhorar)}</div>
+          ${c.mensagem_sugerida ? `<div class="script"><strong>Sugestão:</strong> ${escapeHtml(c.mensagem_sugerida)}</div>` : ''}
+        </div>`).join('')}
+      <script>window.onload = () => { window.print(); };<\/script>
+    </body>
+    </html>
+  `);
+  win.document.close();
+};
+
+function renderAuditReport(audit) {
+  currentRenderedAudit = audit;
+  if (!audit || !audit.report_json) return;
+  const r = audit.report_json;
+  const ev = r.evolucao || {};
+  const score = Number(r.score_geral || audit.score_geral || 0);
+  const scoreColor = score >= 80 ? '#34D399' : score >= 60 ? '#FBBF24' : '#FDA4AF';
+  const dataAuditFmt = formatarDataHoraBR(audit.created_at);
+
+  let deltaBadge = '';
+  if (ev.tem_historico) {
+    const d = Number(ev.delta_score || 0);
+    const dColor = d > 0 ? 'background:rgba(16,185,129,0.16);color:#34D399;' : d < 0 ? 'background:rgba(244,63,94,0.16);color:#FDA4AF;' : 'background:rgba(255,255,255,0.08);color:#A1A1AA;';
+    const dLabel = d > 0 ? `+${d} pts` : `${d} pts`;
+    deltaBadge = `<div class="badge" style="${dColor} margin-top:4px;">${dLabel} vs. anterior</div>`;
+  }
+
+  const evolucaoHtml = ev.tem_historico ? `
+    <div class="coach-block" style="border-color:rgba(139,92,246,0.35); background:rgba(124,58,237,0.06);">
+      <h4>Evolução vs. Auditoria Anterior (${escapeHtml(ev.data_auditoria_anterior)} • Score ${ev.score_anterior} → ${score})</h4>
+      <div style="margin-bottom:8px;">${escapeHtml(ev.resumo_evolucao || '')}</div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div>
+          <strong style="color:#34D399; font-size:11.5px;">O que melhorou:</strong>
+          ${(ev.o_que_melhorou || []).map(m => `<div class="sub" style="color:#D1FAE5;">✓ ${escapeHtml(m)}</div>`).join('') || '<div class="sub">—</div>'}
+        </div>
+        <div>
+          <strong style="color:#FDA4AF; font-size:11.5px;">O que piorou ou persistiu:</strong>
+          ${(ev.o_que_piorou_ou_persistiu || []).map(p => `<div class="sub" style="color:#FECDD3;">• ${escapeHtml(p)}</div>`).join('') || '<div class="sub">—</div>'}
+        </div>
+      </div>
+    </div>` : '';
+
+  const fortesHtml = (r.pontos_fortes || []).map(f => `<div>✓ ${escapeHtml(f)}</div>`).join('');
+  const gapsHtml = (r.gaps_principais || []).map(g => `
+    <div style="margin-bottom:8px;">
+      <strong style="color:#FDA4AF;">• ${escapeHtml(g.gap)}</strong>
+      <div class="sub">${escapeHtml(g.impacto)}</div>
+      <div style="color:#DDD6FE; margin-top:2px;">Ação: ${escapeHtml(g.como_corrigir)}</div>
+    </div>`).join('');
+
+  const chatsHtml = (r.analise_por_chat || []).map(c => {
+    const badgeColor = c.avaliacao === 'bom'
+      ? 'background:rgba(16,185,129,0.16);color:#34D399;'
+      : c.avaliacao === 'critico'
+        ? 'background:rgba(244,63,94,0.16);color:#FDA4AF;'
+        : 'background:rgba(245,158,11,0.16);color:#FBBF24;';
+    const chatLink = c.chat_id ? `https://s22.chatguru.app/chats#${encodeURIComponent(c.chat_id)}` : null;
+
+    return `
+      <div class="chat-audit-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <strong>${escapeHtml(c.cliente_nome)}</strong>
+            <span class="badge" style="${badgeColor} margin-left:6px;">${escapeHtml(c.avaliacao || 'oportunidade')}</span>
+          </div>
+          ${chatLink ? `<a class="btn-sm btn-link" href="${chatLink}" target="_blank">Abrir Chat</a>` : ''}
+        </div>
+        <div class="sub">${escapeHtml(c.o_que_aconteceu)}</div>
+        <div><strong>Melhoria vs. Central:</strong> ${escapeHtml(c.o_que_melhorar)}</div>
+        ${c.mensagem_sugerida ? `<div class="script-quote"><strong>Sugestão para enviar agora:</strong>\n${escapeHtml(c.mensagem_sugerida)}</div>` : ''}
+      </div>`;
+  }).join('');
+
+  $('auditResultBox').innerHTML = `
+    <div style="display:flex; flex-direction:column; gap:12px;">
+      <div class="coach-block" style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:14px;">
+        <div style="flex:1; min-width:240px;">
+          <h4 style="margin-bottom:4px;">Relatório: ${escapeHtml(audit.agent_name)} • ${escapeHtml(dataAuditFmt)}</h4>
+          <div>${escapeHtml(r.diagnostico_geral || '')}</div>
+          <div class="sub" style="margin-top:6px;">${audit.chats_analyzed} chats e ${audit.audios_analyzed} áudios analisados</div>
+          <div class="toolbar-group" style="margin-top:10px;">
+            <button type="button" class="btn-sm btn-retry" onclick="exportAuditPdf()">Exportar PDF</button>
+            <button type="button" class="btn-sm btn-retry" onclick="downloadAuditMarkdown()">Baixar (.md)</button>
+            <button type="button" class="btn-sm btn-link" onclick="copyAudit1on1(this)">Copiar Resumo 1:1</button>
+          </div>
+        </div>
+        <div style="text-align:center; min-width:96px;">
+          <div class="mono" style="font-size:30px; font-weight:700; color:${scoreColor};">${score}</div>
+          <div class="sub">Score IA</div>
+          ${deltaBadge}
+        </div>
+      </div>
+
+      ${evolucaoHtml}
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+        <div class="coach-block">
+          <h4 style="color:#34D399;">Pontos Fortes</h4>
+          ${fortesHtml || '<div class="sub">—</div>'}
+        </div>
+        <div class="coach-block">
+          <h4 style="color:#FDA4AF;">Gaps vs. Central</h4>
+          ${gapsHtml || '<div class="sub">—</div>'}
+        </div>
+      </div>
+
+      <h4 style="font-size:12px; text-transform:uppercase; letter-spacing:0.04em; color:var(--text-muted); margin-top:4px;">Análise Conversa por Conversa</h4>
+      ${chatsHtml || '<div class="sub">Nenhuma conversa detalhada.</div>'}
+    </div>
+  `;
+}
+
+async function loadAuditsForSelectedAgent() {
+  const agentId = $('auditAgentSelect').value;
+  const url = `/api/ai-coach/audits${agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''}`;
+  const res = await fetch(url);
+  if (!res.ok) return;
+  const data = await res.json();
+  cachedAuditsList = data.audits || [];
+
+  if (!cachedAuditsList.length) {
+    currentRenderedAudit = null;
+    $('auditHistoryBar').innerHTML = '';
+    $('auditResultBox').innerHTML = `<div class="empty" style="padding:28px 12px;">Nenhuma auditoria salva para este agente ainda. Clique em <strong>Analisar Agente</strong> para gerar a primeira.</div>`;
+    return;
+  }
+
+  $('auditHistoryBar').innerHTML = `
+    <span class="sub">Relatórios salvos (${cachedAuditsList.length}):</span>
+    <select id="savedAuditSelect" class="toolbar-select" style="max-width:360px;">
+      ${cachedAuditsList.map((a, idx) => {
+        const dt = formatarDataHoraBR(a.created_at);
+        return `<option value="${idx}">${dt} • ${escapeHtml(a.agent_name)} (Score ${a.score_geral})</option>`;
+      }).join('')}
+    </select>`;
+
+  $('savedAuditSelect').addEventListener('change', e => {
+    renderAuditReport(cachedAuditsList[Number(e.target.value)]);
+  });
+
+  renderAuditReport(cachedAuditsList[0]);
+}
+
+async function loadCoachingState() {
+  try {
+    const selectedAgent = $('auditAgentSelect').value || '';
+    const url = `/api/ai-coach/state${selectedAgent ? `?agentId=${encodeURIComponent(selectedAgent)}` : ''}`;
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+
+    if (!data.config?.geminiConfigured) {
+      $('geminiKeyBanner').classList.remove('hidden');
+    }
+
+    const agents = (data.agents || []).filter(a => !a.isReference);
+    if (agents.length) {
+      $('auditAgentSelect').innerHTML = [
+        `<option value="">Selecione um agente...</option>`,
+        ...agents.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.nome)} (${a.id.slice(-4)})</option>`)
+      ].join('');
+      if (selectedAgent && agents.some(a => a.id === selectedAgent)) {
+        $('auditAgentSelect').value = selectedAgent;
+      }
+    }
+
+    if (data.knowledgeBase) renderKnowledgeBase(data.knowledgeBase);
+    await loadAuditsForSelectedAgent();
+  } catch (err) {
+    console.error('Erro ao carregar Coaching IA:', err);
+  }
+}
+
+$('auditAgentSelect').addEventListener('change', () => loadAuditsForSelectedAgent());
+
+$('btnUpdateKnowledge').addEventListener('click', async () => {
+  const btn = $('btnUpdateKnowledge');
+  btn.disabled = true;
+  btn.textContent = 'Atualizando Base...';
+  try {
+    const res = await fetch('/api/ai-coach/update-knowledge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ maxChats: 15 })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao atualizar conhecimento');
+    renderKnowledgeBase(data.knowledgeBase);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Atualizar Conhecimento';
+  }
+});
+
+$('btnRunAudit').addEventListener('click', async () => {
+  const sel = $('auditAgentSelect');
+  const agentId = sel.value;
+  if (!agentId) return alert('Selecione o agente que deseja auditar.');
+  const agentName = sel.options[sel.selectedIndex]?.text.replace(/\s*\([a-f0-9]{4}\)$/i, '') || 'Agente';
+  const maxChats = Number($('auditSampleCount').value || 15);
+
+  const btn = $('btnRunAudit');
+  btn.disabled = true;
+  btn.textContent = 'Analisando...';
+  try {
+    const res = await fetch('/api/ai-coach/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentId, agentName, maxChats })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao auditar agente');
+    await loadAuditsForSelectedAgent();
+    renderAuditReport(data.audit);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Analisar Agente';
+  }
 });
 
 init();

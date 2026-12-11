@@ -1,0 +1,420 @@
+const db = require('./database');
+
+const CG_BASE = process.env.CHATGURU_WEB_URL || 'https://s22.chatguru.app';
+const SESSION_KEY = 'chatguru_web_session';
+const AGENTS_REGISTRY_KEY = 'chatguru_agents_registry';
+
+const REFERENCE_AGENT = {
+  id: '681b4a26870fd28d728e577b',
+  nome: 'Gabriel Rocha'
+};
+
+const DEFAULT_AGENTS = [
+  { id: '681b4a26870fd28d728e577b', nome: 'Gabriel Rocha' },
+  { id: '69cc0f0d439b8ef0ecf9125c', nome: 'Cecilia Rufino' },
+  { id: '6a27055807379c6e2b0f0ca9', nome: 'Agente (0ca9)' },
+  { id: '696647d3fa8350bbb75ce0e9', nome: 'Agente (ce0e9)' },
+  { id: '69f88eb8abe3d12fdfe878a4', nome: 'Agente (78a4)' },
+  { id: '6af71d6e09a5de94d9e93625', nome: 'Agente (3625)' },
+  { id: '6a2725fce2e2f21834696892', nome: 'Agente (6892)' }
+];
+
+let cgState = {
+  sessionCookie: null,
+  userEmail: null,
+  expiresAt: 0
+};
+
+function normalizeSessionCookie(raw) {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const match = str.match(/(?:^|;\s*)session=([^;]+)/);
+  if (match) return `session=${match[1].trim()}`;
+  if (str.startsWith('.eJ')) return `session=${str}`;
+  return str;
+}
+
+function extractSessionFromHeaders(res) {
+  const setCookies = typeof res.headers.getSetCookie === 'function'
+    ? res.headers.getSetCookie()
+    : [res.headers.get('set-cookie') || ''];
+  for (const c of setCookies) {
+    const m = String(c).match(/session=([^;]+)/);
+    if (m && m[1]) return `session=${m[1].trim()}`;
+  }
+  return null;
+}
+
+async function initAuth() {
+  const saved = await db.getNamedAuthSession(SESSION_KEY);
+  if (saved && saved.accessToken) {
+    cgState = {
+      sessionCookie: saved.accessToken,
+      userEmail: saved.userEmail || 'ChatGuru Conectado',
+      expiresAt: Number(saved.expiresAt || 0)
+    };
+    console.log(`[CHATGURU-WEB] Sessão restaurada (${cgState.userEmail}).`);
+  }
+}
+
+function getAuthStatus() {
+  return {
+    connected: Boolean(cgState.sessionCookie),
+    userEmail: cgState.userEmail
+  };
+}
+
+async function validateAndSaveCookie(rawCookie, label = 'ChatGuru Web') {
+  const cookie = normalizeSessionCookie(rawCookie);
+  if (!cookie) throw new Error('Cookie de sessão inválido.');
+
+  const testRes = await fetch(`${CG_BASE}/chatlist/store`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json, text/plain, */*',
+      'Cookie': cookie,
+      'Origin': CG_BASE,
+      'Referer': `${CG_BASE}/chats`
+    },
+    body: JSON.stringify({
+      page_num: 0,
+      filter_order_by: '',
+      filter_tag: [],
+      filter_tag_rule: 'or',
+      filter_user_rule: 'or',
+      filter_user: { users: [], groups: [], noDelegated: false },
+      filter_phone: '',
+      filter_funnel_step: [],
+      filter_status: '',
+      filter_search_number: '',
+      filter_search_name: '',
+      filter_new_messages: '',
+      filter_archived: '',
+      filter_broadcast: '',
+      filter_favorited: '',
+      filter_scheduled: ''
+    })
+  });
+
+  const text = await testRes.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+
+  if (!testRes.ok || !json || !Array.isArray(json.chats)) {
+    throw new Error('Sessão expirada ou inválida no ChatGuru. Verifique o login ou cole um cookie session atualizado.');
+  }
+
+  cgState = {
+    sessionCookie: cookie,
+    userEmail: label,
+    expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000
+  };
+
+  await db.saveNamedAuthSession(SESSION_KEY, {
+    accessToken: cookie,
+    refreshToken: null,
+    expiresAt: cgState.expiresAt,
+    userEmail: label
+  });
+
+  return getAuthStatus();
+}
+
+async function loginChatGuru({ email, password, sessionCookie }) {
+  if (sessionCookie && String(sessionCookie).trim()) {
+    return validateAndSaveCookie(sessionCookie, email || 'Sessão ChatGuru');
+  }
+
+  if (!email || !password) {
+    throw new Error('Informe e-mail e senha do ChatGuru (ou cole o cookie session).');
+  }
+
+  const pageRes = await fetch(`${CG_BASE}/login`, {
+    method: 'GET',
+    headers: { 'Accept': 'text/html' }
+  });
+  const html = await pageRes.text();
+  const initialCookie = extractSessionFromHeaders(pageRes) || '';
+  const csrfMatch = html.match(/name=["']csrf_token["'][^>]*value=["']([^"']+)["']/i)
+    || html.match(/value=["']([^"']+)["'][^>]*name=["']csrf_token["']/i);
+
+  const form = new URLSearchParams({
+    email: String(email).trim(),
+    password: String(password)
+  });
+  if (csrfMatch && csrfMatch[1]) {
+    form.set('csrf_token', csrfMatch[1]);
+  }
+
+  const loginRes = await fetch(`${CG_BASE}/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'Origin': CG_BASE,
+      'Referer': `${CG_BASE}/login`,
+      ...(initialCookie ? { 'Cookie': initialCookie } : {})
+    },
+    body: form.toString()
+  });
+
+  const loggedCookie = extractSessionFromHeaders(loginRes) || initialCookie;
+  if (!loggedCookie) {
+    throw new Error('O ChatGuru não retornou cookie de sessão (pode haver reCAPTCHA ativo). Use a opção "Colar cookie session".');
+  }
+
+  return validateAndSaveCookie(loggedCookie, String(email).trim());
+}
+
+async function logoutChatGuru() {
+  cgState = { sessionCookie: null, userEmail: null, expiresAt: 0 };
+  await db.clearNamedAuthSession(SESSION_KEY);
+}
+
+async function cgFetch(endpoint, options = {}) {
+  if (!cgState.sessionCookie) {
+    throw new Error('ChatGuru não conectado. Clique em "Conectar ChatGuru" no topo da tela.');
+  }
+
+  const res = await fetch(`${CG_BASE}${endpoint}`, {
+    ...options,
+    headers: {
+      'Accept': 'application/json, text/plain, */*',
+      'Cookie': cgState.sessionCookie,
+      'Origin': CG_BASE,
+      'Referer': `${CG_BASE}/chats`,
+      ...(options.headers || {})
+    }
+  });
+
+  if (res.status === 401 || res.status === 403 || res.redirected) {
+    await logoutChatGuru();
+    throw new Error('Sessão do ChatGuru expirou. Conecte novamente no topo do painel.');
+  }
+
+  return res;
+}
+
+async function getSavedAgentsMap() {
+  const map = new Map(DEFAULT_AGENTS.map(a => [a.id, a.nome]));
+  const saved = await db.getNamedAuthSession(AGENTS_REGISTRY_KEY);
+  if (saved && saved.accessToken) {
+    try {
+      const parsed = JSON.parse(saved.accessToken);
+      if (Array.isArray(parsed)) {
+        for (const a of parsed) {
+          if (a.id && a.nome) map.set(a.id, a.nome);
+        }
+      }
+    } catch {}
+  }
+  return map;
+}
+
+async function saveAgentsMap(map) {
+  const arr = Array.from(map.entries()).map(([id, nome]) => ({ id, nome }));
+  await db.saveNamedAuthSession(AGENTS_REGISTRY_KEY, {
+    accessToken: JSON.stringify(arr),
+    userEmail: 'agents_registry',
+    expiresAt: 0
+  });
+}
+
+async function adicionarAgente(id, nome = '') {
+  const cleanId = String(id || '').trim();
+  if (!/^[a-f0-9]{24}$/i.test(cleanId)) {
+    throw new Error('ID inválido. O ID do agente no ChatGuru deve ter 24 caracteres hexadecimais.');
+  }
+  const map = await getSavedAgentsMap();
+  const label = String(nome || '').trim() || map.get(cleanId) || `Agente (${cleanId.slice(-4)})`;
+  map.set(cleanId, label);
+  await saveAgentsMap(map);
+  return listarAgentes();
+}
+
+async function listarAgentes() {
+  const map = await getSavedAgentsMap();
+  let updated = false;
+
+  if (cgState.sessionCookie) {
+    try {
+      const res = await cgFetch('/chats', { method: 'GET', headers: { 'Accept': 'text/html' } });
+      const html = await res.text();
+
+      const discovered = new Map();
+      const patterns = [
+        /"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"[^}]{0,220}?"name"\s*:\s*"([^"\\]{2,60})"/g,
+        /"name"\s*:\s*"([^"\\]{2,60})"[^}]{0,220}?"(?:_id|id)"\s*:\s*"([a-f0-9]{24})"/g,
+        /<option[^>]+value=["']([a-f0-9]{24})["'][^>]*>([^<]{2,60})<\/option>/gi
+      ];
+
+      let m;
+      while ((m = patterns[0].exec(html)) !== null) {
+        if (!m[2].includes('@')) discovered.set(m[1], m[2].trim());
+      }
+      while ((m = patterns[1].exec(html)) !== null) {
+        if (!m[1].includes('@')) discovered.set(m[2], m[1].trim());
+      }
+      while ((m = patterns[2].exec(html)) !== null) {
+        const cleanText = m[2].trim();
+        if (cleanText && !cleanText.includes('@')) discovered.set(m[1], cleanText);
+      }
+
+      // Atualiza automaticamente os nomes dos IDs cadastrados quando encontrados no ChatGuru
+      for (const [id, currentName] of map.entries()) {
+        if (discovered.has(id) && currentName.startsWith('Agente (')) {
+          map.set(id, discovered.get(id));
+          updated = true;
+        }
+      }
+
+      if (updated) {
+        await saveAgentsMap(map);
+      }
+    } catch (err) {
+      console.warn('[CHATGURU-WEB] Aviso ao resolver nomes dos agentes no HTML:', err.message);
+    }
+  }
+
+  return Array.from(map.entries()).map(([id, nome]) => ({
+    id,
+    nome,
+    isReference: id === REFERENCE_AGENT.id
+  }));
+}
+
+async function fetchChatListPage(userId, pageNum = 0, archived = '') {
+  const payload = {
+    page_num: pageNum,
+    filter_order_by: '',
+    filter_tag: [],
+    filter_tag_rule: 'or',
+    filter_user_rule: 'or',
+    filter_user: {
+      users: userId ? [userId] : [],
+      groups: [],
+      noDelegated: false
+    },
+    filter_phone: '',
+    filter_funnel_step: [],
+    filter_status: '',
+    filter_search_number: '',
+    filter_search_name: '',
+    filter_new_messages: '',
+    filter_archived: archived,
+    filter_broadcast: '',
+    filter_favorited: '',
+    filter_scheduled: ''
+  };
+
+  const res = await cgFetch('/chatlist/store', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+
+  const data = await res.json().catch(() => ({}));
+  return Array.isArray(data.chats) ? data.chats : [];
+}
+
+async function buscarChatsMistosAgente(userId, maxChats = 15, skipChatIds = new Set()) {
+  const [ativosP0, ativosP1, arquivadosP0, arquivadosP1] = await Promise.all([
+    fetchChatListPage(userId, 0, ''),
+    fetchChatListPage(userId, 1, '').catch(() => []),
+    fetchChatListPage(userId, 0, 'true').catch(() => []),
+    fetchChatListPage(userId, 1, 'true').catch(() => [])
+  ]);
+
+  let arquivados = [...arquivadosP0, ...arquivadosP1];
+  if (!arquivados.length) {
+    arquivados = await fetchChatListPage(userId, 0, '1').catch(() => []);
+  }
+  const ativos = [...ativosP0, ...ativosP1];
+
+  const interleave = (listA, listB) => {
+    const out = [];
+    const seen = new Set();
+    const maxLen = Math.max(listA.length, listB.length);
+    for (let i = 0; i < maxLen; i++) {
+      for (const list of [listA, listB]) {
+        const c = list[i];
+        if (c && c.id && !seen.has(c.id)) {
+          seen.add(c.id);
+          out.push(c);
+        }
+      }
+    }
+    return out;
+  };
+
+  const poolMisto = interleave(ativos, arquivados);
+  const novos = poolMisto.filter(c => !skipChatIds.has(c.id));
+  const jaVistos = poolMisto.filter(c => skipChatIds.has(c.id));
+
+  return [...novos, ...jaVistos].slice(0, maxChats);
+}
+
+async function buscarMensagensChat(chatId, maxPages = 2) {
+  const allMessages = [];
+  let chatStatus = '';
+
+  for (let page = 1; page <= maxPages; page++) {
+    const res = await cgFetch(`/messages2/${chatId}/page/${page}`, { method: 'GET' });
+    const data = await res.json().catch(() => null);
+    if (!data || !Array.isArray(data.messages_and_notes)) break;
+
+    if (page === 1) chatStatus = data.cst || '';
+
+    const msgs = data.messages_and_notes
+      .filter(entry => entry.type === 'message' && entry.m && !entry.m.deleted)
+      .map(entry => {
+        const m = entry.m;
+        const rawDate = m.timestamp?.$date || m.created?.$date || entry.date?.$date || null;
+        const fileUrl = (m.file && m.file.path_relative && m.file.name)
+          ? `${m.file.path_relative.replace(/\/$/, '')}/${m.file.name}`
+          : null;
+
+        return {
+          id: m._id?.$oid || '',
+          date: rawDate,
+          isOut: Boolean(m.is_out),
+          hasHumanAuthor: Boolean(m.author),
+          type: m.type || 'chat',
+          text: String(m.text || '').trim(),
+          quotes: m.quotes ? String(m.quotes).trim() : '',
+          fileUrl,
+          fileMime: m.file?.mime || '',
+          fileSize: Number(m.file?.size || 0),
+          fileCaption: m.file?.caption || ''
+        };
+      });
+
+    allMessages.push(...msgs);
+    if (msgs.length < 20) break;
+  }
+
+  allMessages.sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0));
+
+  return { chatStatus, messages: allMessages };
+}
+
+async function baixarAudioBase64(url) {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  return buf.toString('base64');
+}
+
+module.exports = {
+  REFERENCE_AGENT,
+  initAuth,
+  getAuthStatus,
+  loginChatGuru,
+  logoutChatGuru,
+  listarAgentes,
+  adicionarAgente,
+  buscarChatsMistosAgente,
+  buscarMensagensChat,
+  baixarAudioBase64
+};
