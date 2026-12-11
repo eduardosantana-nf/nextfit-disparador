@@ -13,10 +13,10 @@ async function getGeminiApiKey() {
 
 async function saveGeminiApiKey(apiKey) {
   const clean = String(apiKey || '').trim();
-  if (!clean) throw new Error('Informe uma chave válida do Google AI Studio (Gemini).');
+  if (!clean) throw new Error('Informe uma chave válida do Google AI Studio / Vertex AI (Gemini).');
   await db.saveNamedAuthSession(GEMINI_KEY_STORE, {
     accessToken: clean,
-    userEmail: 'Google Gemini Free Tier',
+    userEmail: 'Google Gemini',
     expiresAt: 0
   });
   return { configured: true };
@@ -158,10 +158,13 @@ async function coletarConversasComAudios(agentId, maxChats = 15, maxAudiosTotais
 async function chamarGeminiJSON(parts) {
   const apiKey = await getGeminiApiKey();
   if (!apiKey) {
-    throw new Error('Chave da API do Gemini não configurada. Cole sua chave gratuita do Google AI Studio na aba Coaching IA.');
+    throw new Error('Chave da API do Gemini não configurada. Adicione GEMINI_API_KEY no Render.');
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const isVertexKey = apiKey.startsWith('AQ.');
+  const url = isVertexKey
+    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const res = await fetch(url, {
     method: 'POST',
@@ -250,7 +253,7 @@ Retorne EXCLUSIVAMENTE um JSON válido neste formato exato:
       });
       for (const aud of conv.audioParts) {
         parts.push({ text: `Anexo ${aud.tag} (${aud.autor} - ${aud.chatName} às ${aud.hora}):` });
-        parts.push({ inline_data: { mime_type: 'audio/ogg', data: aud.base64 } });
+        parts.push({ inlineData: { mimeType: 'audio/ogg', data: aud.base64 } });
       }
     }
 
@@ -365,7 +368,7 @@ Retorne EXCLUSIVAMENTE um JSON válido neste formato exato:
       });
       for (const aud of conv.audioParts) {
         parts.push({ text: `Anexo ${aud.tag} (${aud.autor} - ${aud.chatName} às ${aud.hora}):` });
-        parts.push({ inline_data: { mime_type: 'audio/ogg', data: aud.base64 } });
+        parts.push({ inlineData: { mimeType: 'audio/ogg', data: aud.base64 } });
       }
     }
 

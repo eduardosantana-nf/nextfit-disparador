@@ -1,8 +1,12 @@
+const crypto = require('crypto');
 const db = require('./database');
 
-const CG_BASE = process.env.CHATGURU_WEB_URL || 'https://s22.chatguru.app';
+const CG_BASE = 'https://s22.chatguru.app';
 const SESSION_KEY = 'chatguru_web_session';
 const AGENTS_REGISTRY_KEY = 'chatguru_agents_registry';
+
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const REFERENCE_AGENT = {
   id: '681b4a26870fd28d728e577b',
@@ -30,7 +34,7 @@ function normalizeSessionCookie(raw) {
   if (!str) return '';
   const match = str.match(/(?:^|;\s*)session=([^;]+)/);
   if (match) return `session=${match[1].trim()}`;
-  if (str.startsWith('.eJ')) return `session=${str}`;
+  if (str.startsWith('.eJ') || str.startsWith('eyJ')) return `session=${str}`;
   return str;
 }
 
@@ -38,11 +42,33 @@ function extractSessionFromHeaders(res) {
   const setCookies = typeof res.headers.getSetCookie === 'function'
     ? res.headers.getSetCookie()
     : [res.headers.get('set-cookie') || ''];
+
+  let found = null;
   for (const c of setCookies) {
-    const m = String(c).match(/session=([^;]+)/);
-    if (m && m[1]) return `session=${m[1].trim()}`;
+    const matches = [...String(c).matchAll(/session=([^;,\s]+)/g)];
+    if (matches.length) {
+      found = `session=${matches[matches.length - 1][1].trim()}`;
+    }
   }
-  return null;
+  return found;
+}
+
+function extractHiddenInputs(html) {
+  const fields = {};
+  const inputRegex = /<input[^>]+type=["']hidden["'][^>]*>/gi;
+  let match;
+  while ((match = inputRegex.exec(html)) !== null) {
+    const tag = match[0];
+    const nameM = tag.match(/name=["']([^"']+)["']/i);
+    const valM = tag.match(/value=["']([^"']*)["']/i);
+    if (nameM && nameM[1]) {
+      fields[nameM[1]] = valM ? valM[1] : '';
+    }
+  }
+  if (!fields.browser_session) {
+    fields.browser_session = crypto.randomUUID();
+  }
+  return fields;
 }
 
 async function initAuth() {
@@ -73,6 +99,7 @@ async function validateAndSaveCookie(rawCookie, label = 'ChatGuru Web') {
     headers: {
       'Content-Type': 'application/json',
       'Accept': 'application/json, text/plain, */*',
+      'User-Agent': BROWSER_UA,
       'Cookie': cookie,
       'Origin': CG_BASE,
       'Referer': `${CG_BASE}/chats`
@@ -102,7 +129,7 @@ async function validateAndSaveCookie(rawCookie, label = 'ChatGuru Web') {
   try { json = JSON.parse(text); } catch {}
 
   if (!testRes.ok || !json || !Array.isArray(json.chats)) {
-    throw new Error('Sessão expirada ou inválida no ChatGuru. Verifique o login ou cole um cookie session atualizado.');
+    throw new Error('Sessão inválida ou expirada no ChatGuru. Verifique e-mail/senha ou cole um cookie session atualizado.');
   }
 
   cgState = {
@@ -121,37 +148,44 @@ async function validateAndSaveCookie(rawCookie, label = 'ChatGuru Web') {
   return getAuthStatus();
 }
 
-async function loginChatGuru({ email, password, sessionCookie }) {
+async function loginChatGuru({ email, password, sessionCookie } = {}) {
   if (sessionCookie && String(sessionCookie).trim()) {
     return validateAndSaveCookie(sessionCookie, email || 'Sessão ChatGuru');
   }
 
-  if (!email || !password) {
+  const targetEmail = String(email || '').trim();
+  const targetPassword = String(password || '');
+
+  if (!targetEmail || !targetPassword) {
     throw new Error('Informe e-mail e senha do ChatGuru (ou cole o cookie session).');
   }
 
+  // 1. GET /login para obter o cookie inicial e o campo oculto browser_session
   const pageRes = await fetch(`${CG_BASE}/login`, {
     method: 'GET',
-    headers: { 'Accept': 'text/html' }
+    headers: {
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'User-Agent': BROWSER_UA
+    }
   });
   const html = await pageRes.text();
   const initialCookie = extractSessionFromHeaders(pageRes) || '';
-  const csrfMatch = html.match(/name=["']csrf_token["'][^>]*value=["']([^"']+)["']/i)
-    || html.match(/value=["']([^"']+)["'][^>]*name=["']csrf_token["']/i);
+  const hiddenFields = extractHiddenInputs(html);
 
   const form = new URLSearchParams({
-    email: String(email).trim(),
-    password: String(password)
+    ...hiddenFields,
+    email: targetEmail,
+    password: targetPassword
   });
-  if (csrfMatch && csrfMatch[1]) {
-    form.set('csrf_token', csrfMatch[1]);
-  }
 
+  // 2. POST /login (retorna 302 -> /home com primeiro Set-Cookie)
   const loginRes = await fetch(`${CG_BASE}/login`, {
     method: 'POST',
     redirect: 'manual',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'User-Agent': BROWSER_UA,
       'Origin': CG_BASE,
       'Referer': `${CG_BASE}/login`,
       ...(initialCookie ? { 'Cookie': initialCookie } : {})
@@ -159,12 +193,36 @@ async function loginChatGuru({ email, password, sessionCookie }) {
     body: form.toString()
   });
 
-  const loggedCookie = extractSessionFromHeaders(loginRes) || initialCookie;
-  if (!loggedCookie) {
-    throw new Error('O ChatGuru não retornou cookie de sessão (pode haver reCAPTCHA ativo). Use a opção "Colar cookie session".');
+  const postCookie = extractSessionFromHeaders(loginRes);
+  if (loginRes.status !== 302 && !postCookie) {
+    const respHtml = await loginRes.text().catch(() => '');
+    const hasCaptcha = /recaptcha|g-recaptcha|hcaptcha/i.test(respHtml);
+    throw new Error(
+      hasCaptcha
+        ? 'O ChatGuru solicitou reCAPTCHA neste acesso. Cole o cookie session no campo abaixo para conectar.'
+        : 'E-mail ou senha inválidos no ChatGuru.'
+    );
   }
 
-  return validateAndSaveCookie(loggedCookie, String(email).trim());
+  const activeCookie = postCookie || initialCookie;
+
+  // 3. GET /home para capturar o cookie final atualizado pelo servidor
+  const nextPath = loginRes.headers.get('location') || '/home';
+  const nextUrl = nextPath.startsWith('http') ? nextPath : `${CG_BASE}${nextPath}`;
+
+  const homeRes = await fetch(nextUrl, {
+    method: 'GET',
+    redirect: 'manual',
+    headers: {
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'User-Agent': BROWSER_UA,
+      'Referer': `${CG_BASE}/login`,
+      ...(activeCookie ? { 'Cookie': activeCookie } : {})
+    }
+  });
+
+  const finalCookie = extractSessionFromHeaders(homeRes) || activeCookie;
+  return validateAndSaveCookie(finalCookie, targetEmail);
 }
 
 async function logoutChatGuru() {
@@ -181,6 +239,7 @@ async function cgFetch(endpoint, options = {}) {
     ...options,
     headers: {
       'Accept': 'application/json, text/plain, */*',
+      'User-Agent': BROWSER_UA,
       'Cookie': cgState.sessionCookie,
       'Origin': CG_BASE,
       'Referer': `${CG_BASE}/chats`,
@@ -190,7 +249,7 @@ async function cgFetch(endpoint, options = {}) {
 
   if (res.status === 401 || res.status === 403 || res.redirected) {
     await logoutChatGuru();
-    throw new Error('Sessão do ChatGuru expirou. Conecte novamente no topo do painel.');
+    throw new Error('Sessão do ChatGuru expirou. Clique em "Conectar ChatGuru" no topo para entrar novamente.');
   }
 
   return res;
@@ -261,7 +320,6 @@ async function listarAgentes() {
         if (cleanText && !cleanText.includes('@')) discovered.set(m[1], cleanText);
       }
 
-      // Atualiza automaticamente os nomes dos IDs cadastrados quando encontrados no ChatGuru
       for (const [id, currentName] of map.entries()) {
         if (discovered.has(id) && currentName.startsWith('Agente (')) {
           map.set(id, discovered.get(id));
