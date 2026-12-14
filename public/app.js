@@ -1060,7 +1060,7 @@ async function loadBiDashboardMetrics() {
       const el = $('biKpiChurnInadimplencia');
       el.textContent = formatarPercentualBi(data.churnInadimplencia);
       const pct = data.churnInadimplencia !== null ? (Math.abs(data.churnInadimplencia) <= 1 ? data.churnInadimplencia * 100 : data.churnInadimplencia) : null;
-      el.style.color = pct === null ? '' : pct <= 2 ? '#34D399' : '#FDA4AF';
+      el.style.color = pct === null ? '' : pct <= 1.35 ? '#34D399' : '#FDA4AF';
     }
 
     if ($('biKpiRecuperacoesNec')) {

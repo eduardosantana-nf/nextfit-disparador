@@ -203,7 +203,7 @@ async function buscarMetricasDesempenhoBI(retry = true) {
 
   const [recuperacoesNecessarias, churnInadimplencia, churnGeralPrimario, ultimaAtualizacaoBi] = await Promise.all([
     executarMedidaDesempenho(token, mwcToken, reportId, 'GERAL_MEDIDAS', 'RECUPERACAO NECESSARIA GERAL', 'Geral'),
-    executarMedidaDesempenho(token, mwcToken, reportId, 'MEDIDAS_CHURN', 'CHURN_GERAL_INADIMPLENCIA', 'CHURN_GERAL_INADIMPLENCIA'),
+    executarMedidaDesempenho(token, mwcToken, reportId, 'MEDIDAS_CHURN', 'CHURN_TRANSACIONAL_INADIMPLENCIA', 'CHURN_TRANSACIONAL_INADIMPLENCIA'),
     executarMedidaDesempenho(token, mwcToken, reportId, 'MEDIDAS_CHURN', 'CHURN_GERAL', 'CHURN_GERAL'),
     executarMedidaDesempenho(token, mwcToken, reportId, 'AGORA', 'ATUALIZAÇÃO', 'ATUALIZAÇÃO1')
   ]);
