@@ -306,7 +306,8 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
 
 app.get('/api/history', requireAuth, async (req, res) => {
   try {
-    const rows = await db.getRecentHistory(2000);
+    const month = String(req.query.month || '').trim() || null;
+    const rows = await db.getRecentHistory(2000, month);
     res.json({ rows });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -317,7 +318,8 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   try {
     const period = ['day', 'week', 'month', 'all'].includes(req.query.period) ? req.query.period : 'all';
     const batchId = String(req.query.batchId || '').trim() || null;
-    const stats = await db.getDashboardStats(period, batchId);
+    const month = String(req.query.month || '').trim() || null;
+    const stats = await db.getDashboardStats(period, batchId, month);
     res.json(stats);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -473,7 +475,8 @@ app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) =>
 
 app.get('/api/cohort', requireAuth, async (req, res) => {
   try {
-    const data = await db.getCohortStats();
+    const month = String(req.query.month || '').trim() || null;
+    const data = await db.getCohortStats(month);
     res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -12,9 +12,10 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 </head>
 <body>
+  <!-- Tela de Login -->
   <div id="loginGate" class="login-gate">
     <div class="login-card">
-      <div class="brand" style="margin-bottom: 20px;">
+      <div class="brand" style="margin-bottom: 22px;">
         <div class="brand-mark">
           <img src="Logo-NextFit-v2.webp" alt="Next Fit" />
         </div>
@@ -23,7 +24,7 @@
           <span>Acesso ADM Next Fit</span>
         </div>
       </div>
-      <p class="modal-desc">Entre com seu e-mail, senha e código do Authenticator do Painel ADM para liberar o sistema, consultar o histórico e gerar links.</p>
+      <p class="modal-desc">Entre com seu e-mail, senha e código do Authenticator do Painel ADM para liberar o sistema e sincronizar os disparos.</p>
       <form id="loginForm">
         <div class="field">
           <label>E-mail Next Fit</label>
@@ -43,508 +44,623 @@
     </div>
   </div>
 
+  <!-- Aplicação Principal -->
   <div id="appShell" class="hidden">
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark">
-          <img src="Logo-NextFit-v2.webp" alt="Next Fit" />
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark">
+            <img src="Logo-NextFit-v2.webp" alt="Next Fit" />
+          </div>
+          <div>
+            <h1>Central de Disparos</h1>
+            <span>Retenção &amp; Cobrança</span>
+          </div>
         </div>
-        <div>
-          <h1>Central de Disparos</h1>
-          <span>Retenção &amp; Cobrança</span>
-        </div>
+
+        <!-- Navegação Principal Limpa (4 Áreas) -->
+        <nav class="main-nav" aria-label="Navegação principal">
+          <button type="button" class="nav-item active" data-section="operacao">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+            <span>Operação</span>
+            <span class="nav-badge" id="navQueueBadge">0</span>
+          </button>
+          <button type="button" class="nav-item" data-section="dashboard">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+            <span>Dashboard</span>
+          </button>
+          <button type="button" class="nav-item" data-section="cohort">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+            <span>Cohort (Lotes)</span>
+          </button>
+          <button type="button" class="nav-item" data-section="coaching">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a8 8 0 0 0-8 8c0 3.4 2.1 6.3 5 7.5V20a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-2.5c2.9-1.2 5-4.1 5-7.5a8 8 0 0 0-8-8Z"/><path d="M9 21h6"/></svg>
+            <span>Coaching IA</span>
+          </button>
+        </nav>
       </div>
 
-      <div class="search-box">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-        <input type="text" id="globalSearch" placeholder="Buscar cliente por telefone, nome ou ID..." autocomplete="off" />
-        <div id="searchResults" class="search-dropdown hidden"></div>
-      </div>
+      <div class="topbar-right">
+        <!-- Seletor Global de Mês -->
+        <div class="month-switcher" title="Filtra Operação, Dashboard e Cohort pelo mês selecionado">
+          <span class="month-label">Mês:</span>
+          <input type="month" id="globalMonthFilter" class="mono" />
+          <button type="button" id="btnAllMonths" class="btn-month-all">Todos</button>
+        </div>
 
-      <div class="auth-area">
-        <button type="button" id="cgWebPill" class="status-pill disconnected" title="Clique para conectar/desconectar o ChatGuru Web">
-          <span class="dot" id="cgWebDot"></span>
-          <span id="cgWebLabel">Conectar ChatGuru</span>
-        </button>
-        <div class="auth-pill" id="pbiPill" title="Clique para conectar ou desconectar do Power BI">
-          <span class="dot" id="pbiDot"></span>
-          <span id="pbiText">Conectar Power BI</span>
+        <!-- Busca Global -->
+        <div class="search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="text" id="globalSearch" placeholder="Buscar telefone, nome ou ID..." autocomplete="off" />
+          <div id="searchResults" class="search-dropdown hidden"></div>
         </div>
-        <div class="auth-pill connected">
-          <span class="dot"></span>
-          <span id="authLabel">Conectado</span>
+
+        <!-- Conexões -->
+        <div class="auth-area">
+          <button type="button" id="cgWebPill" class="auth-pill" title="Conectar ou desconectar ChatGuru Web">
+            <span class="dot" id="cgWebDot"></span>
+            <span id="cgWebLabel">ChatGuru</span>
+          </button>
+          <button type="button" id="pbiPill" class="auth-pill" title="Conectar ou desconectar Power BI">
+            <span class="dot" id="pbiDot"></span>
+            <span id="pbiText">Power BI</span>
+          </button>
+          <div class="auth-pill connected" title="Sessão ADM ativa">
+            <span class="dot"></span>
+            <span id="authLabel">Conectado</span>
+          </div>
+          <button type="button" id="btnLogout" class="btn-ghost">Sair</button>
         </div>
-        <button id="btnLogout" class="btn-ghost">Sair</button>
       </div>
     </header>
 
-    <main class="layout">
-      <aside class="sidebar">
-        <section class="panel">
-          <div class="panel-header">
-            <h2>Carregar Clientes</h2>
-          </div>
-
-          <div class="source-switch">
-            <button type="button" class="source-tab active" data-source="powerbi" style="background:var(--purple-deep); color:var(--lilac-text); border-color:var(--purple-main);">
-              Power BI
-            </button>
-            <button type="button" class="source-tab" data-source="file" style="background:transparent; color:var(--text-muted); border-color:transparent;">
-              Planilha CSV/XLSX
-            </button>
-          </div>
-
-          <div id="pbiDeviceBox" class="pbi-device-box hidden">
-            <div class="pbi-device-title">Autorizar Microsoft Power BI</div>
-            <div>1. Acesse: <a id="pbiVerifyLink" href="https://microsoft.com/devicelogin" target="_blank">microsoft.com/devicelogin</a></div>
-            <div>2. Digite o código: <strong id="pbiUserCode" class="mono pbi-code"></strong></div>
-            <div class="sub" style="margin-top:6px;">Aguardando confirmação na Microsoft...</div>
-          </div>
-
-          <form id="uploadForm">
-            <label class="dropzone hidden" id="dropzone">
-              <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" hidden />
-              <strong id="fileNameLabel">Selecionar CSV ou XLSX</strong>
-              <span>Clique para escolher o arquivo do computador</span>
-            </label>
-
-            <div class="field">
-              <label>1. Filtro de Status</label>
-              <select id="filtroSelect">
-                <option value="cancelados_mes">Todos do BI</option>
-                <option value="somente_leitura">Somente Leitura</option>
-                <option value="bloqueado">Bloqueado</option>
-                <option value="ativo">Ativo</option>
-                <option value="cancelado">Cancelados</option>
-              </select>
+    <!-- =================================================================== -->
+    <!-- WORKSPACE 1: OPERAÇÃO DE DISPAROS                                   -->
+    <!-- =================================================================== -->
+    <main id="section-operacao" class="workspace active">
+      <div class="layout-operacao">
+        <aside class="sidebar">
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Carregar Clientes</h2>
+              <span class="sub">Origem de dados</span>
             </div>
 
-            <div class="field">
-              <label>2. Template / Diálogo ChatGuru</label>
-              <div id="dialogCatPills" style="display:flex; gap:4px; margin-bottom:6px; flex-wrap:wrap;">
-                <button type="button" class="btn-sm dialog-cat-btn active" data-cat="todos" style="font-size:11px; padding:3px 8px; background:var(--purple-deep); color:var(--lilac-text); border:1px solid var(--purple-main);">Todos</button>
-                <button type="button" class="btn-sm dialog-cat-btn" data-cat="somente_leitura" style="font-size:11px; padding:3px 8px;">Somente Leitura</button>
-                <button type="button" class="btn-sm dialog-cat-btn" data-cat="bloqueado" style="font-size:11px; padding:3px 8px;">Bloqueado</button>
-                <button type="button" class="btn-sm dialog-cat-btn" data-cat="cancelado" style="font-size:11px; padding:3px 8px;">Cancelado</button>
+            <div class="source-switch">
+              <button type="button" class="source-tab active" data-source="powerbi">Power BI</button>
+              <button type="button" class="source-tab" data-source="file">Planilha CSV/XLSX</button>
+            </div>
+
+            <div id="pbiDeviceBox" class="pbi-device-box hidden">
+              <div class="pbi-device-title">Autorizar Microsoft Power BI</div>
+              <div>1. Acesse: <a id="pbiVerifyLink" href="https://microsoft.com/devicelogin" target="_blank">microsoft.com/devicelogin</a></div>
+              <div>2. Digite o código: <strong id="pbiUserCode" class="mono pbi-code"></strong></div>
+              <div class="sub" style="margin-top:6px;">Aguardando confirmação na Microsoft...</div>
+            </div>
+
+            <form id="uploadForm">
+              <label class="dropzone hidden" id="dropzone">
+                <input type="file" id="fileInput" accept=".csv,.xlsx,.xls" hidden />
+                <strong id="fileNameLabel">Selecionar CSV ou XLSX</strong>
+                <span>Clique para escolher o arquivo do computador</span>
+              </label>
+
+              <div class="field">
+                <label>1. Filtro de Status</label>
+                <select id="filtroSelect">
+                  <option value="cancelados_mes">Todos do BI (Cancelados / mês)</option>
+                  <option value="somente_leitura">Somente Leitura</option>
+                  <option value="bloqueado">Bloqueado</option>
+                  <option value="ativo">Ativo</option>
+                  <option value="cancelado">Cancelados</option>
+                </select>
               </div>
-              <select id="dialogoSelect"></select>
-            </div>
 
-            <div class="field">
-              <label>3. Previsão de Cancelamento (De / Até)</label>
-              <div class="grid-2">
-                <input type="date" id="dataCancelamentoInicio" title="Data inicial" />
-                <input type="date" id="dataCancelamentoFim" title="Data final" />
+              <div class="field">
+                <label>2. Template / Diálogo ChatGuru</label>
+                <div id="dialogCatPills" class="cat-pills">
+                  <button type="button" class="cat-pill active" data-cat="todos">Todos</button>
+                  <button type="button" class="cat-pill" data-cat="somente_leitura">Somente Leitura</button>
+                  <button type="button" class="cat-pill" data-cat="bloqueado">Bloqueado</button>
+                  <button type="button" class="cat-pill" data-cat="cancelado">Cancelado</button>
+                </div>
+                <select id="dialogoSelect"></select>
               </div>
-            </div>
 
-            <div class="grid-agent-lot">
-              <div class="field" style="margin-bottom:0; min-width:0;">
-                <label>Agente</label>
-                <select id="agenteSelect"></select>
-              </div>
-              <div class="field" style="margin-bottom:0; min-width:0;">
-                <label>Lote (0 = Todos)</label>
-                <input type="number" id="loteInput" min="0" value="0" class="mono" />
-              </div>
-            </div>
-
-            <div class="field">
-              <label>Tag no ChatGuru (opcional)</label>
-              <input type="text" id="tagInput" placeholder="Ex: retencao-inadimplencia" />
-            </div>
-
-            <button type="submit" class="btn-primary" id="btnSubmitLoad">Puxar do Power BI</button>
-          </form>
-        </section>
-
-        <section class="panel">
-          <div class="panel-header">
-            <h2>Controle da Fila</h2>
-            <span id="queueStateBadge" class="badge idle">Aguardando</span>
-          </div>
-
-          <div id="activeSheetBox" class="active-sheet hidden">
-            <div class="sheet-title" id="activeSheetName"></div>
-            <div class="sheet-meta" id="countdownText">Intervalo: 3s por disparo</div>
-          </div>
-
-          <div class="control-buttons">
-            <button id="btnPause" class="btn-secondary" disabled>Pausar</button>
-            <button id="btnCancel" class="btn-danger" disabled>Cancelar</button>
-          </div>
-
-          <div class="queued-sheets">
-            <h3>Planilhas (<span id="queuedCount">0</span>)</h3>
-            <ul id="queuedSheetsList"></ul>
-          </div>
-        </section>
-      </aside>
-
-      <section class="content">
-        <div class="tabs-bar">
-          <div class="tabs">
-            <button class="tab active" data-tab="na_fila">Na Fila <span class="count" id="cnt-na_fila">0</span></button>
-            <button class="tab" data-tab="enviado">Clientes Cobrados <span class="count" id="cnt-enviado">0</span></button>
-            <button class="tab" data-tab="pago">Pagos <span class="count" id="cnt-pago">0</span></button>
-            <button class="tab" data-tab="sem_fatura">Sem Fatura <span class="count" id="cnt-sem_fatura">0</span></button>
-            <button class="tab" data-tab="duplicado">Duplicados <span class="count" id="cnt-duplicado">0</span></button>
-            <button class="tab" data-tab="erro">Erros <span class="count" id="cnt-erro">0</span></button>
-            <button class="tab" data-tab="dashboard">Dashboard</button>
-            <button class="tab" data-tab="cohort">Cohort (Lotes)</button>
-            <button class="tab" data-tab="coaching">Coaching IA</button>
-          </div>
-          <button id="btnClear" class="btn-ghost">Limpar sessão</button>
-        </div>
-
-        <div id="reviewPanel" class="review-panel hidden">
-          <div class="review-header">
-            <div>
-              <div class="review-title-row">
-                <span class="review-badge">CONFERÊNCIA PRÉ-DISPARO</span>
-                <strong id="reviewSheetTitle"></strong>
-              </div>
-              <div id="reviewSummaryText" class="sub" style="margin-top:6px; font-size:12px;"></div>
-            </div>
-
-            <div class="review-actions">
-              <button type="button" id="btnReviewDiscard" class="btn-danger">Descartar Lista</button>
-              <button type="button" id="btnReviewConfirm" class="btn-approve">Confirmar e Disparar</button>
-            </div>
-          </div>
-
-          <div class="review-grid">
-            <div class="wa-preview-box">
-              <div class="wa-preview-top">
-                <span class="micro-label">PRÉVIA DA MENSAGEM NO WHATSAPP</span>
-                <div class="wa-preview-controls">
-                  <select id="previewClientSelect"></select>
-                  <button type="button" id="btnEditPreviewTpl" class="btn-ghost btn-outline-sm">Editar texto</button>
+              <div class="field">
+                <label>3. Previsão de Cancelamento (De / Até)</label>
+                <div class="grid-2">
+                  <input type="date" id="dataCancelamentoInicio" title="Data inicial" />
+                  <input type="date" id="dataCancelamentoFim" title="Data final" />
                 </div>
               </div>
-              <div id="whatsappPreviewBubble" class="wa-bubble"></div>
+
+              <div class="grid-agent-lot">
+                <div class="field" style="margin-bottom:0; min-width:0;">
+                  <label>Agente</label>
+                  <select id="agenteSelect"></select>
+                </div>
+                <div class="field" style="margin-bottom:0; min-width:0;">
+                  <label>Lote (0 = Todos)</label>
+                  <input type="number" id="loteInput" min="0" value="0" class="mono" />
+                </div>
+              </div>
+
+              <div class="field" style="margin-top:12px;">
+                <label>Tag no ChatGuru (opcional)</label>
+                <input type="text" id="tagInput" placeholder="Ex: retencao-inadimplencia" />
+              </div>
+
+              <button type="submit" class="btn-primary" id="btnSubmitLoad">Puxar do Power BI</button>
+            </form>
+          </section>
+
+          <section class="panel">
+            <div class="panel-header">
+              <h2>Controle da Fila</h2>
+              <span id="queueStateBadge" class="badge idle">Aguardando</span>
             </div>
 
-            <div class="guru-fields-box">
-              <div>
-                <div class="micro-label" style="margin-bottom:10px;">CAMPOS PERSONALIZADOS ENVIADOS AO GURU</div>
-                <div id="previewFieldsBox" class="guru-fields-list"></div>
-              </div>
-              <div class="sub" style="font-size:11px;">Clique em <strong>Prévia</strong> em qualquer linha da lista abaixo para simular outro cliente.</div>
+            <div id="activeSheetBox" class="active-sheet hidden">
+              <div class="sheet-title" id="activeSheetName"></div>
+              <div class="sheet-meta" id="countdownText">Preparando próximo contato...</div>
             </div>
+
+            <div class="control-buttons">
+              <button type="button" id="btnPause" class="btn-secondary" disabled>Pausar</button>
+              <button type="button" id="btnCancel" class="btn-danger" disabled>Cancelar</button>
+            </div>
+
+            <div class="queued-sheets">
+              <h3>Lotes Carregados (<span id="queuedCount">0</span>)</h3>
+              <ul id="queuedSheetsList"></ul>
+            </div>
+          </section>
+        </aside>
+
+        <section class="content">
+          <!-- Sub-navegação de Status da Operação -->
+          <div class="subtabs-bar">
+            <div class="pill-tabs">
+              <button type="button" class="tab active" data-tab="na_fila">Na Fila <span class="count" id="cnt-na_fila">0</span></button>
+              <button type="button" class="tab" data-tab="enviado">Cobrados <span class="count" id="cnt-enviado">0</span></button>
+              <button type="button" class="tab" data-tab="pago">Pagos <span class="count" id="cnt-pago">0</span></button>
+              <button type="button" class="tab" data-tab="sem_fatura">Sem Fatura <span class="count" id="cnt-sem_fatura">0</span></button>
+              <button type="button" class="tab" data-tab="duplicado">Duplicados <span class="count" id="cnt-duplicado">0</span></button>
+              <button type="button" class="tab" data-tab="erro">Erros <span class="count" id="cnt-erro">0</span></button>
+            </div>
+
+            <div class="subtabs-actions">
+              <input type="text" id="tableQuickFilter" class="toolbar-input" style="min-width:210px; padding:6px 10px;" placeholder="Filtrar nesta lista..." />
+              <button type="button" id="btnClear" class="btn-ghost">Limpar sessão</button>
+            </div>
+          </div>
+
+          <!-- Painel de Conferência Pré-Disparo -->
+          <div id="reviewPanel" class="review-panel hidden">
+            <div class="review-header">
+              <div>
+                <div class="review-title-row">
+                  <span class="review-badge">CONFERÊNCIA PRÉ-DISPARO</span>
+                  <strong id="reviewSheetTitle"></strong>
+                </div>
+                <div id="reviewSummaryText" class="sub" style="margin-top:6px;"></div>
+              </div>
+
+              <div class="review-actions">
+                <button type="button" id="btnReviewDiscard" class="btn-danger">Descartar Lista</button>
+                <button type="button" id="btnReviewConfirm" class="btn-approve">Confirmar e Disparar</button>
+              </div>
+            </div>
+
+            <div class="review-grid">
+              <div class="wa-preview-box">
+                <div class="wa-preview-top">
+                  <span class="micro-label">PRÉVIA DA MENSAGEM NO WHATSAPP</span>
+                  <div class="wa-preview-controls">
+                    <select id="previewClientSelect"></select>
+                    <button type="button" id="btnEditPreviewTpl" class="btn-ghost btn-outline-sm">Editar texto</button>
+                  </div>
+                </div>
+                <div id="whatsappPreviewBubble" class="wa-bubble"></div>
+              </div>
+
+              <div class="guru-fields-box">
+                <div>
+                  <div class="micro-label" style="margin-bottom:10px;">CAMPOS ENVIADOS AO CHATGURU</div>
+                  <div id="previewFieldsBox" class="guru-fields-list"></div>
+                </div>
+                <div class="sub" style="font-size:11px;">Clique em <strong>Prévia</strong> em qualquer linha abaixo para simular outro cliente.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tabela Principal -->
+          <div id="tableView" class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Cliente / Proprietário</th>
+                  <th>Telefone</th>
+                  <th>Valor</th>
+                  <th>Detalhes / Link</th>
+                  <th class="col-actions">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="tableBody">
+                <tr><td colspan="5" class="empty">Nenhum lote carregado ainda. Use o painel à esquerda para puxar do Power BI ou enviar uma planilha.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- WORKSPACE 2: DASHBOARD EXECUTIVO                                    -->
+    <!-- =================================================================== -->
+    <main id="section-dashboard" class="workspace hidden">
+      <div class="workspace-container">
+        <div class="view-toolbar">
+          <div>
+            <h2 class="section-heading">Dashboard de Retenção &amp; Recuperação</h2>
+            <div class="sub" id="dashboardPeriodSubtitle">Acompanhamento consolidado do mês selecionado.</div>
+          </div>
+          <div class="toolbar-group">
+            <div class="period-pills">
+              <button type="button" class="period-btn" data-period="day">Hoje</button>
+              <button type="button" class="period-btn" data-period="week">7 dias</button>
+              <button type="button" class="period-btn active" data-period="all">Mês / Período</button>
+            </div>
+            <select id="dashboardBatchFilter" title="Filtrar Dashboard por Lote" class="toolbar-select">
+              <option value="">Todos os lotes</option>
+            </select>
+            <button type="button" id="btnSyncTagsRetroactive" class="btn-secondary">Sincronizar Tags</button>
+            <button type="button" id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 16px;">Verificar Pagamentos</button>
           </div>
         </div>
 
-        <div id="tableView" class="table-wrap">
+        <div id="syncProgressBox" class="sync-progress hidden">
+          <div class="sync-progress-header">
+            <span id="syncProgressLabel">Verificando pagamentos...</span>
+            <strong id="syncProgressPct" class="mono">0%</strong>
+          </div>
+          <div class="sync-progress-track">
+            <div id="syncProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <!-- Seção 1: Indicadores do Power BI -->
+        <div class="section-divider-label">INDICADORES POWER BI (MÊS ATUAL)</div>
+        <div class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 20px;">
+          <div class="kpi-card">
+            <span>Churn Geral (BI)</span>
+            <strong id="biKpiChurnGeral" class="mono">—</strong>
+            <small class="sub">Meta: 2,00%</small>
+          </div>
+          <div class="kpi-card">
+            <span>Churn Geral Inadimplência (BI)</span>
+            <strong id="biKpiChurnInadimplencia" class="mono">—</strong>
+            <small class="sub">Meta: 2,00%</small>
+          </div>
+          <div class="kpi-card kpi-card-accent">
+            <span>Recuperações Necessárias (BI)</span>
+            <strong id="biKpiRecuperacoesNec" class="mono" style="color:#DDD6FE;">—</strong>
+            <small id="biKpiMetaSub" class="sub">Geral • Mês Atual</small>
+          </div>
+        </div>
+
+        <!-- Seção 2: Performance dos Disparos -->
+        <div class="section-divider-label">PERFORMANCE DOS DISPAROS (<span id="dashScopeLabel">MÊS ATUAL</span>)</div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span>Clientes Cobrados</span>
+            <strong id="kpiEnviados" class="mono">0</strong>
+            <small id="kpiDisparosSub" class="sub">0 disparos no total</small>
+          </div>
+          <div class="kpi-card">
+            <span>Valor Cobrado</span>
+            <strong id="kpiValor" class="mono">R$ 0,00</strong>
+            <small class="sub" id="syncStatusText">0 faturas em aberto</small>
+          </div>
+          <div class="kpi-card kpi-card-success">
+            <span>Valor Recuperado</span>
+            <strong id="kpiRecuperado" class="mono text-emerald">R$ 0,00</strong>
+            <small class="sub">Pagamentos confirmados</small>
+          </div>
+          <div class="kpi-card kpi-card-success">
+            <span>Taxa de Conversão</span>
+            <strong id="kpiTaxaPagamento" class="mono text-emerald">0%</strong>
+            <small class="sub">Pagos / Cobrados</small>
+          </div>
+          <div class="kpi-card">
+            <span>Tempo Médio p/ Pagar</span>
+            <strong id="kpiTempoMedio" class="mono">—</strong>
+            <small class="sub">Entre envio e baixa</small>
+          </div>
+        </div>
+
+        <div class="charts-grid">
+          <div class="chart-card">
+            <h3>Evolução Diária: Disparos vs. Recuperados</h3>
+            <canvas id="dailyChart" height="130"></canvas>
+          </div>
+          <div class="chart-card">
+            <h3>Distribuição dos Contatos</h3>
+            <canvas id="statusChart" height="130"></canvas>
+          </div>
+        </div>
+
+        <div class="chart-card" style="margin-top: 16px;">
+          <h3>Principais Motivos de Erro</h3>
+          <ul id="topErrorsList" class="errors-list"></ul>
+        </div>
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- WORKSPACE 3: COHORT (ANÁLISE POR LOTE)                              -->
+    <!-- =================================================================== -->
+    <main id="section-cohort" class="workspace hidden">
+      <div class="workspace-container">
+        <div class="view-toolbar">
+          <div>
+            <h2 class="section-heading">Análise de Safra por Lote (Cohort)</h2>
+            <div class="sub">Acompanhe quantos dias após o disparo cada lote levou para converter em pagamento. Clique em um lote para ver os detalhes.</div>
+          </div>
+          <button type="button" id="btnRefreshCohort" class="btn-secondary">Atualizar Cohort</button>
+        </div>
+
+        <div class="kpi-grid kpi-grid-4">
+          <div class="kpi-card">
+            <span>Lotes no Período</span>
+            <strong id="cohortKpiLotes" class="mono">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span>Faturas Cobradas</span>
+            <strong id="cohortKpiDisparados" class="mono">0</strong>
+          </div>
+          <div class="kpi-card kpi-card-success">
+            <span>Conversão Total</span>
+            <strong id="cohortKpiPagos" class="mono text-emerald">0 (0%)</strong>
+          </div>
+          <div class="kpi-card kpi-card-success">
+            <span>Receita Recuperada</span>
+            <strong id="cohortKpiValor" class="mono text-emerald">R$ 0,00</strong>
+          </div>
+        </div>
+
+        <div class="cohort-filter-bar">
+          <div class="toolbar-group" style="flex:1;">
+            <input
+              type="text"
+              id="cohortSearchInput"
+              class="toolbar-input"
+              placeholder="Buscar lote ou data (ex: 14/12, Bloqueado)..."
+            />
+            <select id="cohortTemplateFilter" class="toolbar-select" style="max-width:270px;">
+              <option value="">Todos os templates</option>
+            </select>
+            <span id="cohortCountLabel" class="sub"></span>
+          </div>
+          <button type="button" id="btnToggleCohortExpand" class="btn-secondary btn-compact">
+            Expandir tabela
+          </button>
+        </div>
+
+        <div id="cohortTableWrap" class="table-wrap sticky-table cohort-table-box">
           <table>
             <thead>
               <tr>
-                <th>Cliente</th>
-                <th>Telefone</th>
-                <th>Valor</th>
-                <th>Detalhes / Link</th>
-                <th class="col-actions">Ações</th>
+                <th>Lote / Data</th>
+                <th>Template Utilizado</th>
+                <th>Enviados</th>
+                <th title="Pagos no mesmo dia do disparo">No dia (D0)</th>
+                <th title="1 a 3 dias após o disparo">1–3 dias</th>
+                <th title="4 a 7 dias após o disparo">4–7 dias</th>
+                <th title="8 a 14 dias após o disparo">8–14 dias</th>
+                <th title="15 a 30 dias após o disparo">15–30 dias</th>
+                <th>Conversão Total</th>
+                <th>Receita Recuperada</th>
               </tr>
             </thead>
-            <tbody id="tableBody">
-              <tr><td colspan="5" class="empty">Nenhuma planilha carregada ainda.</td></tr>
+            <tbody id="cohortTableBody">
+              <tr><td colspan="10" class="empty">Carregando lotes de disparo...</td></tr>
             </tbody>
           </table>
         </div>
 
-        <div id="dashboardView" class="dashboard-wrap hidden">
-          <div class="view-toolbar">
-            <div class="toolbar-group">
-              <div class="period-pills">
-                <button class="period-btn" data-period="day">Hoje</button>
-                <button class="period-btn" data-period="week">7 dias</button>
-                <button class="period-btn" data-period="month">Este Mês</button>
-                <button class="period-btn active" data-period="all">Tudo</button>
-              </div>
-              <select id="dashboardBatchFilter" title="Filtrar Dashboard por Lote" class="toolbar-select">
-                <option value="">Todos os lotes</option>
-              </select>
-            </div>
-            <div class="toolbar-group">
-              <span class="sub" id="syncStatusText">Clique para verificar na Next Fit quem pagou após o disparo.</span>
-              <button id="btnSyncTagsRetroactive" class="btn-secondary">Atualizar Tags (Histórico)</button>
-              <button id="btnSyncPayments" class="btn-primary" style="width:auto; padding:8px 16px;">Verificar Pagamentos</button>
-            </div>
+        <div id="cohortSyncProgressBox" class="sync-progress hidden">
+          <div class="sync-progress-header">
+            <span id="cohortSyncProgressLabel">Verificando pagamentos do lote...</span>
+            <strong id="cohortSyncProgressPct" class="mono">0%</strong>
           </div>
-
-          <div id="syncProgressBox" class="sync-progress hidden" style="background:rgba(124,58,237,0.10); border:1px solid rgba(139,92,246,0.4); border-radius:10px; padding:12px 14px; margin-bottom:16px;">
-            <div class="sync-progress-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span id="syncProgressLabel">Verificando pagamentos...</span>
-              <strong id="syncProgressPct" class="mono">0%</strong>
-            </div>
-            <div class="sync-progress-track" style="height:8px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden;">
-              <div id="syncProgressFill" class="sync-progress-fill" style="width: 0%; height:100%; background:linear-gradient(90deg, #7C3AED, #10B981); transition:width 0.25s ease;"></div>
-            </div>
-          </div>
-
-          <div class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 14px;">
-            <div class="kpi-card" style="border-color: rgba(139, 92, 246, 0.35);">
-              <span>Churn Geral (BI • Mês Atual)</span>
-              <strong id="biKpiChurnGeral" class="mono">—</strong>
-              <small class="sub">Meta: 2,00%</small>
-            </div>
-            <div class="kpi-card" style="border-color: rgba(239, 68, 68, 0.35);">
-              <span>Churn Geral Inadimplência (BI)</span>
-              <strong id="biKpiChurnInadimplencia" class="mono">—</strong>
-              <small class="sub">Meta: 2,00%</small>
-            </div>
-            <div class="kpi-card" style="border-color: rgba(124, 58, 237, 0.45);">
-              <span>Recuperações Necessárias (BI)</span>
-              <strong id="biKpiRecuperacoesNec" class="mono" style="color:#C4B5FD;">—</strong>
-              <small id="biKpiMetaSub" class="sub">Geral • Mês Atual</small>
-            </div>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-card">
-              <span>Clientes Cobrados</span>
-              <strong id="kpiEnviados" class="mono">0</strong>
-              <small id="kpiDisparosSub" class="sub">0 disparos no total</small>
-            </div>
-            <div class="kpi-card">
-              <span>Valor Cobrado</span>
-              <strong id="kpiValor" class="mono">R$ 0,00</strong>
-            </div>
-            <div class="kpi-card kpi-card-success">
-              <span>Valor Recuperado</span>
-              <strong id="kpiRecuperado" class="mono text-emerald">R$ 0,00</strong>
-            </div>
-            <div class="kpi-card kpi-card-success">
-              <span>Taxa de Pagamento</span>
-              <strong id="kpiTaxaPagamento" class="mono text-emerald">0%</strong>
-            </div>
-            <div class="kpi-card">
-              <span>Tempo Médio p/ Pagar</span>
-              <strong id="kpiTempoMedio" class="mono">—</strong>
-            </div>
-          </div>
-
-          <div class="charts-grid">
-            <div class="chart-card">
-              <h3>Disparos vs Recuperados (14 dias)</h3>
-              <canvas id="dailyChart" height="140"></canvas>
-            </div>
-            <div class="chart-card">
-              <h3>Distribuição Geral</h3>
-              <canvas id="statusChart" height="140"></canvas>
-            </div>
-          </div>
-
-          <div class="chart-card" style="margin-top: 16px;">
-            <h3>Principais Motivos de Erro</h3>
-            <ul id="topErrorsList" class="errors-list"></ul>
+          <div class="sync-progress-track">
+            <div id="cohortSyncProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
           </div>
         </div>
 
-        <div id="cohortView" class="dashboard-wrap hidden">
-          <div class="view-toolbar">
+        <div id="cohortDetailCard" class="chart-card hidden">
+          <div class="view-toolbar" style="margin-bottom:14px;">
             <div>
-              <h2 class="section-heading">Evolução de Pagamentos por Lote (Cohort)</h2>
-              <div class="sub">Clique em qualquer lote abaixo para ver a curva diária real e a lista de clientes pagos/em aberto.</div>
+              <h3 id="cohortDetailTitle" style="margin-bottom:3px;">Detalhes do Lote</h3>
+              <div id="cohortDetailSub" class="sub"></div>
             </div>
-            <button id="btnRefreshCohort" class="btn-secondary">Atualizar Cohort</button>
+            <button type="button" id="btnSyncCohortBatch" class="btn-primary" style="width:auto; padding:8px 16px;">Verificar Pagamentos deste Lote</button>
           </div>
 
-          <div class="kpi-grid kpi-grid-4">
-            <div class="kpi-card">
-              <span>Lotes Disparados</span>
-              <strong id="cohortKpiLotes" class="mono">0</strong>
-            </div>
-            <div class="kpi-card">
-              <span>Clientes Disparados</span>
-              <strong id="cohortKpiDisparados" class="mono">0</strong>
-            </div>
-            <div class="kpi-card kpi-card-success">
-              <span>Total Recuperado (Qtd)</span>
-              <strong id="cohortKpiPagos" class="mono text-emerald">0 (0%)</strong>
-            </div>
-            <div class="kpi-card kpi-card-success">
-              <span>Receita Recuperada</span>
-              <strong id="cohortKpiValor" class="mono text-emerald">R$ 0,00</strong>
-            </div>
+          <div style="margin-bottom:18px;">
+            <canvas id="cohortCurveChart" height="85"></canvas>
           </div>
 
-          <div class="cohort-filter-bar">
-            <div class="toolbar-group" style="flex:1;">
-              <input
-                type="text"
-                id="cohortSearchInput"
-                class="toolbar-input"
-                placeholder="Buscar lote ou data (ex: 11/12, Bloqueado)..."
-              />
-              <select id="cohortTemplateFilter" class="toolbar-select" style="max-width:260px;">
-                <option value="">Todos os templates</option>
-              </select>
-              <span id="cohortCountLabel" class="sub"></span>
-            </div>
-            <button type="button" id="btnToggleCohortExpand" class="btn-secondary btn-compact">
-              Expandir tabela
-            </button>
-          </div>
-
-          <div id="cohortTableWrap" class="table-wrap sticky-table cohort-table-box">
+          <div class="table-wrap sticky-table sub-table-box">
             <table>
               <thead>
                 <tr>
-                  <th>Lote / Data</th>
-                  <th>Template</th>
-                  <th>Enviados</th>
-                  <th title="Pagos no mesmo dia do disparo">D0</th>
-                  <th title="1 a 3 dias após o disparo">D1–D3</th>
-                  <th title="4 a 7 dias após o disparo">Sem 1 (D4–7)</th>
-                  <th title="8 a 14 dias após o disparo">Sem 2 (D8–14)</th>
-                  <th title="15 a 30 dias após o disparo">Sem 3–4 (D15–30)</th>
-                  <th>Conversão</th>
-                  <th>Recuperado</th>
+                  <th>Cliente / Unidade</th>
+                  <th>Telefone</th>
+                  <th>Valor</th>
+                  <th>Status Pagamento</th>
+                  <th>Prazo de Conversão</th>
                 </tr>
               </thead>
-              <tbody id="cohortTableBody">
-                <tr><td colspan="10" class="empty">Carregando lotes de disparo...</td></tr>
-              </tbody>
+              <tbody id="cohortClientsBody"></tbody>
             </table>
           </div>
+        </div>
+      </div>
+    </main>
 
-          <div id="cohortSyncProgressBox" class="sync-progress hidden" style="background:rgba(124,58,237,0.10); border:1px solid rgba(139,92,246,0.4); border-radius:10px; padding:12px 14px; margin-bottom:16px;">
-            <div class="sync-progress-header" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span id="cohortSyncProgressLabel">Verificando pagamentos do lote...</span>
-              <strong id="cohortSyncProgressPct" class="mono">0%</strong>
-            </div>
-            <div class="sync-progress-track" style="height:8px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden;">
-              <div id="cohortSyncProgressFill" class="sync-progress-fill" style="width: 0%; height:100%; background:linear-gradient(90deg, #7C3AED, #10B981); transition:width 0.25s ease;"></div>
-            </div>
+    <!-- =================================================================== -->
+    <!-- WORKSPACE 4: COACHING & AUDITORIA IA                                -->
+    <!-- =================================================================== -->
+    <main id="section-coaching" class="workspace hidden">
+      <div class="workspace-container">
+        <div class="view-toolbar">
+          <div>
+            <h2 class="section-heading">Coaching &amp; Auditoria IA de Retenção</h2>
+            <div class="sub">Central de conhecimento alimentada pelo Gabriel Rocha e auditoria evolutiva por agente (textos + áudios).</div>
           </div>
-
-          <div id="cohortDetailCard" class="chart-card hidden">
-            <div class="view-toolbar" style="margin-bottom:14px;">
-              <div>
-                <h3 id="cohortDetailTitle" style="margin-bottom:3px;">Detalhes do Lote</h3>
-                <div id="cohortDetailSub" class="sub"></div>
-              </div>
-              <button id="btnSyncCohortBatch" class="btn-primary" style="width:auto; padding:8px 16px;">Verificar Pagamentos deste Lote</button>
-            </div>
-
-            <div style="margin-bottom:18px;">
-              <canvas id="cohortCurveChart" height="90"></canvas>
-            </div>
-
-            <div class="table-wrap sticky-table sub-table-box">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Cliente / Unidade</th>
-                    <th>Telefone</th>
-                    <th>Valor</th>
-                    <th>Status Pagamento</th>
-                    <th>Quando Pagou</th>
-                  </tr>
-                </thead>
-                <tbody id="cohortClientsBody"></tbody>
-              </table>
-            </div>
+          <div class="toolbar-group">
+            <button type="button" id="btnAddAgentModal" class="btn-secondary">+ Agente</button>
+            <button type="button" id="btnOpenGeminiKey" class="btn-secondary">API Gemini</button>
+            <button type="button" id="btnUpdateKnowledge" class="btn-primary" style="width:auto; padding:8px 16px;">Atualizar Conhecimento</button>
           </div>
         </div>
 
-        <div id="coachingView" class="dashboard-wrap hidden">
-          <div class="view-toolbar">
+        <div id="geminiKeyBanner" class="review-panel hidden" style="border-radius:12px; border:1px solid rgba(139,92,246,0.35); margin-bottom:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
             <div>
-              <h2 class="section-heading">Coaching &amp; Auditoria IA de Retenção</h2>
-              <div class="sub">Central de conhecimento alimentada pelo Gabriel Rocha e auditoria evolutiva por agente (textos + áudios).</div>
+              <strong style="font-size:13.5px; color:#fff;">Chave Gratuita do Google Gemini</strong>
+              <div class="sub">Gere sua chave grátis em <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#C4B5FD; text-decoration:underline;">aistudio.google.com/apikey</a> e cole ao lado.</div>
             </div>
             <div class="toolbar-group">
-              <button type="button" id="btnAddAgentModal" class="btn-secondary">+ Agente</button>
-              <button type="button" id="btnOpenGeminiKey" class="btn-secondary">API Gemini</button>
-              <button type="button" id="btnUpdateKnowledge" class="btn-primary" style="width:auto; padding:8px 16px;">Atualizar Conhecimento</button>
-            </div>
-          </div>
-
-          <div id="geminiKeyBanner" class="review-panel hidden" style="border-radius:12px; border:1px solid rgba(139,92,246,0.35); margin-bottom:16px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-              <div>
-                <strong style="font-size:13.5px; color:#fff;">Chave Gratuita do Google Gemini</strong>
-                <div class="sub">Gere sua chave grátis em <a href="https://aistudio.google.com/apikey" target="_blank" style="color:#C4B5FD; text-decoration:underline;">aistudio.google.com/apikey</a> e cole ao lado.</div>
-              </div>
-              <div class="toolbar-group">
-                <input type="password" id="geminiApiKeyInput" class="toolbar-input mono" placeholder="AIzaSy..." style="min-width:260px;" />
-                <button type="button" id="btnSaveGeminiKey" class="btn-primary" style="width:auto; padding:8px 16px;">Salvar Chave</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="aiProgressBox" class="sync-progress hidden">
-            <div class="sync-progress-header">
-              <span id="aiProgressLabel">Processando conversas...</span>
-              <strong id="aiProgressPct" class="mono">0%</strong>
-            </div>
-            <div class="sync-progress-track">
-              <div id="aiProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
-            </div>
-          </div>
-
-          <div class="coaching-grid">
-            <!-- Coluna 1: Central de Conhecimento (Gabriel Rocha) -->
-            <div class="chart-card">
-              <div style="margin-bottom:12px;">
-                <span class="review-badge">CENTRAL DE CONHECIMENTO • GABRIEL ROCHA</span>
-                <h3 style="margin-top:8px; margin-bottom:2px;">Playbook de Reversão</h3>
-                <div id="kbMetaSub" class="sub">Nenhuma base treinada ainda.</div>
-              </div>
-
-              <div id="kbContentBox" class="kb-box">
-                <div class="empty" style="padding:28px 12px;">Clique em <strong>Atualizar Conhecimento</strong> no topo para a IA estudar os chats e áudios do Gabriel Rocha.</div>
-              </div>
-            </div>
-
-            <!-- Coluna 2: Auditoria por Agente -->
-            <div class="chart-card">
-              <div style="margin-bottom:12px;">
-                <span class="review-badge" style="background:rgba(16,185,129,0.16); color:#6EE7B7; border-color:rgba(16,185,129,0.4);">AUDITORIA POR AGENTE</span>
-                <h3 style="margin-top:8px; margin-bottom:2px;">Comparar Agente com a Central</h3>
-                <div class="sub">Selecione um agente para ver seu histórico de análises, evolução e rodar uma nova auditoria.</div>
-              </div>
-
-              <div class="toolbar-group" style="margin-bottom:12px;">
-                <select id="auditAgentSelect" class="toolbar-select" style="flex:1; min-width:190px;">
-                  <option value="">Selecione um agente...</option>
-                </select>
-                <select id="auditSampleCount" class="toolbar-select" style="width:115px;">
-                  <option value="10">10 chats</option>
-                  <option value="15" selected>15 chats</option>
-                  <option value="20">20 chats</option>
-                </select>
-                <button type="button" id="btnRunAudit" class="btn-primary" style="width:auto; padding:8px 16px;">Analisar Agente</button>
-              </div>
-
-              <div id="auditHistoryBar" class="toolbar-group" style="margin-bottom:14px;"></div>
-
-              <div id="auditResultBox">
-                <div class="empty" style="padding:28px 12px;">Selecione um agente acima para filtrar suas auditorias anteriores ou iniciar uma nova análise.</div>
-              </div>
+              <input type="password" id="geminiApiKeyInput" class="toolbar-input mono" placeholder="AIzaSy..." style="min-width:260px;" />
+              <button type="button" id="btnSaveGeminiKey" class="btn-primary" style="width:auto; padding:8px 16px;">Salvar Chave</button>
             </div>
           </div>
         </div>
-      </section>
+
+        <div id="aiProgressBox" class="sync-progress hidden">
+          <div class="sync-progress-header">
+            <span id="aiProgressLabel">Processando conversas...</span>
+            <strong id="aiProgressPct" class="mono">0%</strong>
+          </div>
+          <div class="sync-progress-track">
+            <div id="aiProgressFill" class="sync-progress-fill" style="width: 0%;"></div>
+          </div>
+        </div>
+
+        <div class="coaching-grid">
+          <div class="chart-card">
+            <div style="margin-bottom:12px;">
+              <span class="review-badge">CENTRAL DE CONHECIMENTO • GABRIEL ROCHA</span>
+              <h3 style="margin-top:8px; margin-bottom:2px;">Playbook de Reversão</h3>
+              <div id="kbMetaSub" class="sub">Nenhuma base treinada ainda.</div>
+            </div>
+
+            <div id="kbContentBox" class="kb-box">
+              <div class="empty" style="padding:28px 12px;">Clique em <strong>Atualizar Conhecimento</strong> no topo para a IA estudar os chats e áudios do Gabriel Rocha.</div>
+            </div>
+          </div>
+
+          <div class="chart-card">
+            <div style="margin-bottom:12px;">
+              <span class="review-badge" style="background:rgba(16,185,129,0.16); color:#6EE7B7; border-color:rgba(16,185,129,0.4);">AUDITORIA POR AGENTE</span>
+              <h3 style="margin-top:8px; margin-bottom:2px;">Comparar Agente com a Central</h3>
+              <div class="sub">Selecione um agente para ver seu histórico de análises, evolução e rodar uma nova auditoria.</div>
+            </div>
+
+            <div class="toolbar-group" style="margin-bottom:12px;">
+              <select id="auditAgentSelect" class="toolbar-select" style="flex:1; min-width:190px;">
+                <option value="">Selecione um agente...</option>
+              </select>
+              <select id="auditSampleCount" class="toolbar-select" style="width:115px;">
+                <option value="10">10 chats</option>
+                <option value="15" selected>15 chats</option>
+                <option value="20">20 chats</option>
+              </select>
+              <button type="button" id="btnRunAudit" class="btn-primary" style="width:auto; padding:8px 16px;">Analisar Agente</button>
+            </div>
+
+            <div id="auditHistoryBar" class="toolbar-group" style="margin-bottom:14px;"></div>
+
+            <div id="auditResultBox">
+              <div class="empty" style="padding:28px 12px;">Selecione um agente acima para filtrar suas auditorias anteriores ou iniciar uma nova análise.</div>
+            </div>
+          </div>
+        </div>
+      </div>
     </main>
   </div>
 
-  <div id="cgLoginModal" class="modal hidden">
+  <!-- =================================================================== -->
+  <!-- MODAIS CUSTOMIZADOS (SUBSTITUINDO POP-UPS DO NAVEGADOR)              -->
+  <!-- =================================================================== -->
+
+  <!-- Modal 1: Confirmação Genérica -->
+  <div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:410px;">
+      <div class="modal-header">
+        <h3 id="confirmModalTitle" style="font-size:15px;">Confirmar Ação</h3>
+        <button type="button" id="btnCloseConfirmModal" class="close-modal">&times;</button>
+      </div>
+      <p id="confirmModalMessage" class="modal-desc" style="margin-bottom:20px;"></p>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" id="btnConfirmCancel" class="btn-secondary">Cancelar</button>
+        <button type="button" id="btnConfirmOk" class="btn-primary" style="width:auto; padding:8px 18px;">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: Editar Texto de Prévia WhatsApp -->
+  <div id="editTemplateModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-header">
+        <h3 style="font-size:15px;">Editar Texto de Prévia do Template</h3>
+        <button type="button" id="btnCloseEditTplModal" class="close-modal">&times;</button>
+      </div>
+      <p class="modal-desc" style="margin-bottom:10px;">Personalize apenas a visualização local deste template. Clique nas variáveis abaixo para inserir:</p>
+      <div class="var-chips" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+        <button type="button" class="btn-sm btn-retry tpl-var-btn" data-var="{nome}">{nome}</button>
+        <button type="button" class="btn-sm btn-retry tpl-var-btn" data-var="{valor}">{valor}</button>
+        <button type="button" class="btn-sm btn-retry tpl-var-btn" data-var="{dias_atraso}">{dias_atraso}</button>
+        <button type="button" class="btn-sm btn-retry tpl-var-btn" data-var="{multa}">{multa}</button>
+        <button type="button" class="btn-sm btn-retry tpl-var-btn" data-var="{data_cancelamento}">{data_cancelamento}</button>
+        <button type="button" class="btn-sm btn-retry tpl-var-btn" data-var="{link}">{link}</button>
+      </div>
+      <div class="field">
+        <textarea id="editTplTextarea" rows="6" class="custom-textarea"></textarea>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <button type="button" id="btnResetEditTpl" class="btn-ghost">Restaurar padrão</button>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="btnCancelEditTpl" class="btn-secondary">Cancelar</button>
+          <button type="button" id="btnSaveEditTpl" class="btn-primary" style="width:auto; padding:8px 18px;">Salvar Prévia</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Conectar ChatGuru Web -->
+  <div id="cgLoginModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card" style="max-width:430px;">
       <div class="modal-header">
         <h3 style="font-size:15px;">Conectar ChatGuru Web</h3>
         <button type="button" id="btnCloseCgModal" class="close-modal">&times;</button>
       </div>
-      <p class="modal-desc">Conecte uma conta do <strong>s22.chatguru.app</strong> para ler os chats e áudios dos atendentes. A sessão fica salva para toda a equipe.</p>
+      <p class="modal-desc">Conecte uma conta do <strong>s22.chatguru.app</strong> para ler os chats e áudios dos atendentes. A sessão fica salva no banco para toda a equipe.</p>
       <form id="cgLoginForm" autocomplete="off">
         <div class="field">
-          <label>E-mail do ChatGuru</label>
+          <label>Cookie <span class="mono">session</span> (recomendado — sem 2FA)</label>
+          <input type="text" id="cgCookieInput" name="cg_web_cookie" autocomplete="off" class="mono" placeholder="session=.eJzFWF..." />
+        </div>
+        <div class="field">
+          <label>E-mail do ChatGuru (opcional)</label>
           <input type="email" id="cgEmailInput" name="cg_web_email" autocomplete="off" placeholder="conta.auditoria@nextfit.com.br" />
         </div>
         <div class="field">
-          <label>Senha do ChatGuru</label>
+          <label>Senha do ChatGuru (opcional)</label>
           <input type="password" id="cgPasswordInput" name="cg_web_pass" autocomplete="new-password" placeholder="••••••••" />
         </div>
         <div id="cg2faBox" class="field hidden" style="background:rgba(124,58,237,0.12); border:1px solid rgba(139,92,246,0.35); padding:10px 12px; border-radius:8px;">
@@ -552,17 +668,14 @@
           <div id="cg2faHint" class="sub" style="margin-bottom:6px; color:#C4B5FD;"></div>
           <input type="text" id="cg2faInput" class="mono" autocomplete="one-time-code" placeholder="000000" maxlength="10" />
         </div>
-        <div class="field">
-          <label>Ou cole o Cookie <span class="mono">session</span> (opcional)</label>
-          <input type="text" id="cgCookieInput" name="cg_web_cookie" autocomplete="off" class="mono" placeholder="session=.eJzFWF..." />
-        </div>
         <div id="cgLoginError" class="error-msg hidden"></div>
         <button type="submit" class="btn-primary" id="btnSubmitCgLogin">Conectar ChatGuru</button>
       </form>
     </div>
   </div>
 
-  <div id="addAgentModal" class="modal hidden">
+  <!-- Modal 4: Adicionar Agente -->
+  <div id="addAgentModal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card" style="max-width:400px;">
       <div class="modal-header">
         <h3 style="font-size:15px;">Adicionar Agente para Auditoria</h3>
@@ -582,6 +695,9 @@
       </form>
     </div>
   </div>
+
+  <!-- Container de Notificações Toast -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <script src="app.js"></script>
 </body>

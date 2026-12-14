@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
 
+let currentSection = 'operacao';
 let currentTab = 'na_fila';
 let snapshot = { status: 'idle', items: [], counts: {}, sheets: [], activeSheet: null, countdown: 0 };
 let dbHistory = [];
@@ -17,11 +18,202 @@ let cohortListCache = [];
 let currentPeriod = 'all';
 let currentBatchFilter = '';
 
+function getCurrentMonthSP() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
+}
+
+let currentMonthFilter = getCurrentMonthSP(); // Ex: "2026-12" ou "" para Todos
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/* ============================================================================
+   NOTIFICAÇÕES TOAST E MODAIS CUSTOMIZADOS (SEM POP-UPS DO NAVEGADOR)
+   ============================================================================ */
+
+function showToast(message, type = 'info', duration = 4500) {
+  const container = $('toastContainer');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `toast ${type}`;
+  toast.innerHTML = `
+    <div style="white-space:pre-line;">${escapeHtml(message)}</div>
+    <button type="button" class="toast-close" aria-label="Fechar">&times;</button>
+  `;
+
+  const dismiss = () => {
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateX(16px)';
+    setTimeout(() => toast.remove(), 200);
+  };
+
+  toast.querySelector('.toast-close').addEventListener('click', dismiss);
+  container.appendChild(toast);
+  if (duration > 0) setTimeout(dismiss, duration);
+}
+
+function showConfirmModal({ title = 'Confirmar Ação', message = '', confirmText = 'Confirmar', danger = false } = {}) {
+  return new Promise(resolve => {
+    const modal = $('confirmModal');
+    const btnOk = $('btnConfirmOk');
+    const btnCancel = $('btnConfirmCancel');
+    const btnClose = $('btnCloseConfirmModal');
+
+    $('confirmModalTitle').textContent = title;
+    $('confirmModalMessage').textContent = message;
+    btnOk.textContent = confirmText;
+    btnOk.className = danger ? 'btn-danger' : 'btn-primary';
+    btnOk.style.width = 'auto';
+    btnOk.style.padding = '8px 18px';
+
+    const cleanup = result => {
+      modal.classList.add('hidden');
+      btnOk.onclick = null;
+      btnCancel.onclick = null;
+      btnClose.onclick = null;
+      resolve(result);
+    };
+
+    btnOk.onclick = () => cleanup(true);
+    btnCancel.onclick = () => cleanup(false);
+    btnClose.onclick = () => cleanup(false);
+    modal.classList.remove('hidden');
+  });
+}
+
+function showTemplateModal(currentText, defaultText) {
+  return new Promise(resolve => {
+    const modal = $('editTemplateModal');
+    const textarea = $('editTplTextarea');
+    const btnSave = $('btnSaveEditTpl');
+    const btnCancel = $('btnCancelEditTpl');
+    const btnClose = $('btnCloseEditTplModal');
+    const btnReset = $('btnResetEditTpl');
+
+    textarea.value = currentText;
+
+    const varBtns = modal.querySelectorAll('.tpl-var-btn');
+    varBtns.forEach(b => {
+      b.onclick = () => {
+        const token = b.dataset.var || '';
+        const start = textarea.selectionStart || textarea.value.length;
+        const end = textarea.selectionEnd || textarea.value.length;
+        textarea.value = textarea.value.slice(0, start) + token + textarea.value.slice(end);
+        textarea.focus();
+        textarea.setSelectionRange(start + token.length, start + token.length);
+      };
+    });
+
+    btnReset.onclick = () => {
+      textarea.value = defaultText;
+    };
+
+    const cleanup = result => {
+      modal.classList.add('hidden');
+      btnSave.onclick = null;
+      btnCancel.onclick = null;
+      btnClose.onclick = null;
+      btnReset.onclick = null;
+      resolve(result);
+    };
+
+    btnSave.onclick = () => cleanup(textarea.value);
+    btnCancel.onclick = () => cleanup(null);
+    btnClose.onclick = () => cleanup(null);
+    modal.classList.remove('hidden');
+    textarea.focus();
+  });
+}
+
+/* ============================================================================
+   NAVEGAÇÃO ENTRE WORKSPACES & FILTRO GLOBAL DE MÊS
+   ============================================================================ */
+
+function formatMonthLabel(ym) {
+  if (!ym) return 'Todos os meses';
+  const [y, m] = ym.split('-');
+  const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  return `${meses[Number(m) - 1] || m}/${y}`;
+}
+
+function syncMonthUi() {
+  const inp = $('globalMonthFilter');
+  const btnAll = $('btnAllMonths');
+  if (inp) inp.value = currentMonthFilter || '';
+  if (btnAll) btnAll.classList.toggle('active', !currentMonthFilter);
+
+  const label = formatMonthLabel(currentMonthFilter);
+  if ($('dashScopeLabel')) $('dashScopeLabel').textContent = label.toUpperCase();
+  if ($('dashboardPeriodSubtitle')) {
+    $('dashboardPeriodSubtitle').textContent = currentMonthFilter
+      ? `Exibindo métricas e disparos referentes a ${label}.`
+      : 'Exibindo histórico consolidado de todos os meses.';
+  }
+}
+
+async function applyGlobalMonthChange(newMonth) {
+  currentMonthFilter = newMonth;
+  currentBatchFilter = '';
+  syncMonthUi();
+
+  await loadHistoryAndDashboard();
+  if (currentSection === 'cohort') await loadCohortData();
+}
+
+document.querySelectorAll('.nav-item').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.section;
+    if (!target || target === currentSection) return;
+
+    document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentSection = target;
+
+    document.querySelectorAll('.workspace').forEach(w => w.classList.add('hidden'));
+    const sectionEl = $(`section-${target}`);
+    if (sectionEl) sectionEl.classList.remove('hidden');
+
+    if (target === 'dashboard') {
+      loadHistoryAndDashboard();
+    } else if (target === 'cohort') {
+      loadCohortData();
+    } else if (target === 'coaching') {
+      loadCoachingState();
+    } else {
+      render();
+    }
+  });
+});
+
+$('globalMonthFilter').addEventListener('change', e => {
+  applyGlobalMonthChange(e.target.value || '');
+});
+
+$('btnAllMonths').addEventListener('click', () => {
+  if (!currentMonthFilter) {
+    applyGlobalMonthChange(getCurrentMonthSP());
+  } else {
+    applyGlobalMonthChange('');
+  }
+});
+
+/* ============================================================================
+   COHORT (ANÁLISE POR LOTE)
+   ============================================================================ */
+
 function cohortCellHtml(count, total) {
   if (!total || !count) return `<span class="sub">0</span>`;
-  const pct = ((count / total) * 100).toFixed(0);
-  const alpha = Math.min(0.45, 0.10 + (count / total) * 0.75).toFixed(2);
-  return `<span style="display:inline-block; background:rgba(16,185,129,${alpha}); color:#ECFDF5; padding:3px 7px; border-radius:5px; font-weight:600; font-size:12px;">${count} <span style="opacity:0.75; font-size:11px;">(${pct}%)</span></span>`;
+  const pct = Math.min(100, Math.round((count / total) * 100));
+  return `
+    <div class="cohort-bar-cell">
+      <div><strong>${count}</strong> <span class="sub">(${pct}%)</span></div>
+      <div class="cohort-bar-track"><div class="cohort-bar-fill" style="width:${pct}%;"></div></div>
+    </div>`;
 }
 
 let cohortTableExpanded = false;
@@ -43,11 +235,11 @@ function renderCohortTable() {
   if ($('cohortCountLabel')) {
     $('cohortCountLabel').textContent = filtrados.length === cohortListCache.length
       ? `${cohortListCache.length} lotes`
-      : `Exibindo ${filtrados.length} de ${cohortListCache.length} lotes`;
+      : `${filtrados.length} de ${cohortListCache.length} lotes`;
   }
 
   if (!filtrados.length) {
-    $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote encontrado para esse filtro.</td></tr>`;
+    $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote encontrado em ${escapeHtml(formatMonthLabel(currentMonthFilter))}.</td></tr>`;
     return;
   }
 
@@ -71,15 +263,16 @@ function renderCohortTable() {
         <td class="mono">${cohortCellHtml(c.d4_7, disp)}</td>
         <td class="mono">${cohortCellHtml(c.d8_14, disp)}</td>
         <td class="mono">${cohortCellHtml(c.d15_30, disp)}</td>
-        <td class="mono" style="color:#10B981;"><strong>${pagos}/${disp} (${pctTotal}%)</strong></td>
-        <td class="mono" style="color:#10B981;">${(c.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+        <td class="mono" style="color:#34D399;"><strong>${pagos}/${disp} (${pctTotal}%)</strong></td>
+        <td class="mono" style="color:#34D399;">${(c.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
       </tr>`;
   }).join('');
 }
 
 async function loadCohortData() {
   try {
-    const res = await fetch('/api/cohort');
+    const qs = currentMonthFilter ? `?month=${encodeURIComponent(currentMonthFilter)}` : '';
+    const res = await fetch(`/api/cohort${qs}`);
     if (!res.ok) return;
     const data = await res.json();
     cohortListCache = data.cohorts || [];
@@ -109,7 +302,7 @@ async function loadCohortData() {
     }
 
     if (!cohortListCache.length) {
-      $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote disparado registrado ainda.</td></tr>`;
+      $('cohortTableBody').innerHTML = `<tr><td colspan="10" class="empty">Nenhum lote disparado em ${escapeHtml(formatMonthLabel(currentMonthFilter))}.</td></tr>`;
       $('cohortDetailCard').classList.add('hidden');
       if ($('cohortCountLabel')) $('cohortCountLabel').textContent = '0 lotes';
       return;
@@ -131,7 +324,7 @@ $('cohortSearchInput').addEventListener('input', () => renderCohortTable());
 $('cohortTemplateFilter').addEventListener('change', () => renderCohortTable());
 $('btnToggleCohortExpand').addEventListener('click', () => {
   cohortTableExpanded = !cohortTableExpanded;
-  $('cohortTableWrap').style.maxHeight = cohortTableExpanded ? '620px' : '285px';
+  $('cohortTableWrap').style.maxHeight = cohortTableExpanded ? '640px' : '310px';
   $('btnToggleCohortExpand').textContent = cohortTableExpanded ? 'Compactar tabela' : 'Expandir tabela';
 });
 
@@ -184,7 +377,7 @@ window.openCohortDetail = async cohortId => {
           borderWidth: 2.5,
           pointRadius: 4,
           fill: true,
-          tension: 0.2,
+          tension: 0.25,
           yAxisID: 'yPct'
         }
       ]
@@ -230,7 +423,7 @@ window.openCohortDetail = async cohortId => {
 
   $('cohortClientsBody').innerHTML = (detail.items || []).map(it => {
     const statusBadge = it.recuperado
-      ? `<span style="background:rgba(16,185,129,0.18); color:#10B981; padding:2px 7px; border-radius:4px; font-weight:600; font-size:11px;">Pago ✓</span>`
+      ? `<span style="background:rgba(16,185,129,0.18); color:#34D399; padding:2px 7px; border-radius:4px; font-weight:600; font-size:11px;">Pago ✓</span>`
       : `<span class="sub">Em aberto</span>`;
     const tempoTxt = it.recuperado
       ? (it.dia_pagamento === 0 ? 'No mesmo dia (D0)' : `D+${it.dia_pagamento} (${it.dia_pagamento}d)`)
@@ -249,6 +442,10 @@ window.openCohortDetail = async cohortId => {
       </tr>`;
   }).join('');
 };
+
+/* ============================================================================
+   PROGRESSO DE SINCRONIZAÇÃO (PAGAMENTOS & TAGS)
+   ============================================================================ */
 
 function updateSyncProgressBars(p) {
   const boxes = [
@@ -281,31 +478,33 @@ function updateSyncProgressBars(p) {
 }
 
 $('btnSyncTagsRetroactive').addEventListener('click', async () => {
-  if (!confirm('Deseja aplicar as tags invisíveis no ChatGuru para todos os contatos já disparados anteriormente (Pagos e Inadimplentes)?')) {
-    return;
-  }
+  const ok = await showConfirmModal({
+    title: 'Sincronizar Tags no ChatGuru',
+    message: 'Deseja aplicar as tags invisíveis no ChatGuru para todos os contatos já disparados (Pagos e Inadimplentes)?',
+    confirmText: 'Sincronizar Agora'
+  });
+  if (!ok) return;
+
   const btn = $('btnSyncTagsRetroactive');
   btn.disabled = true;
-  btn.textContent = 'Sincronizando tags...';
+  btn.textContent = 'Sincronizando...';
   updateSyncProgressBars({ running: true, mode: 'tags', current: 0, total: 0, percent: 5 });
   try {
     const res = await fetch('/api/chatguru/sync-tags-retroactive', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao sincronizar tags.');
     updateSyncProgressBars({ running: false });
-    alert(
-      `Sincronização de tags concluída!\n` +
-      `Total processado: ${data.total}\n` +
-      `Tag Pago aplicada: ${data.pagosAtualizados}\n` +
-      `Tag Inadimplente aplicada: ${data.inadimplentesAtualizados}` +
-      (data.erros ? `\nErros: ${data.erros} (${data.primeiroErro})` : '')
+    showToast(
+      `Tags atualizadas! Processados: ${data.total} • Pago: ${data.pagosAtualizados} • Inadimplente: ${data.inadimplentesAtualizados}`,
+      'success',
+      6000
     );
   } catch (err) {
     updateSyncProgressBars({ running: false });
-    alert(err.message);
+    showToast(err.message, 'error');
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Atualizar Tags (Histórico)';
+    btn.textContent = 'Sincronizar Tags';
   }
 });
 
@@ -326,27 +525,24 @@ $('btnSyncCohortBatch').addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar lote.');
     updateSyncProgressBars({ running: false });
-    alert(`Lote verificado!\nVerificados: ${data.verificados}\nNovos pagos: ${data.novosPagos}`);
+    showToast(`Lote verificado: ${data.verificados} faturas checadas, ${data.novosPagos} novos pagos.`, 'success');
     await loadCohortData();
     await loadHistoryAndDashboard();
   } catch (err) {
     updateSyncProgressBars({ running: false });
-    alert(err.message);
+    showToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Verificar Pagamentos deste Lote';
   }
 });
 
+/* ============================================================================
+   CATÁLOGO DE DIÁLOGOS & INICIALIZAÇÃO
+   ============================================================================ */
+
 function getCustomPreviewTemplates() {
   try { return JSON.parse(localStorage.getItem('nf_preview_templates') || '{}'); } catch { return {}; }
-}
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 }
 
 function renderDialogOptions() {
@@ -364,25 +560,17 @@ function renderDialogOptions() {
   }
 }
 
-document.querySelectorAll('.dialog-cat-btn').forEach(btn => {
+document.querySelectorAll('.cat-pill').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.dialog-cat-btn').forEach(b => {
-      b.classList.remove('active');
-      b.style.background = '';
-      b.style.color = '';
-      b.style.borderColor = '';
-    });
+    document.querySelectorAll('.cat-pill').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    btn.style.background = 'var(--purple-deep)';
-    btn.style.color = 'var(--lilac-text)';
-    btn.style.borderColor = 'var(--purple-main)';
-
     dialogCategoryFilter = btn.dataset.cat || 'todos';
     renderDialogOptions();
   });
 });
 
 async function init() {
+  syncMonthUi();
   const res = await fetch('/api/config');
   const cfg = await res.json();
 
@@ -423,10 +611,14 @@ function connectSSE() {
 
 async function loadHistoryAndDashboard() {
   try {
-    const dashUrl = `/api/dashboard?period=${currentPeriod}${currentBatchFilter ? `&batchId=${encodeURIComponent(currentBatchFilter)}` : ''}`;
+    const histQs = currentMonthFilter ? `?month=${encodeURIComponent(currentMonthFilter)}` : '';
+    const dashParams = new URLSearchParams({ period: currentPeriod });
+    if (currentBatchFilter) dashParams.set('batchId', currentBatchFilter);
+    if (currentMonthFilter) dashParams.set('month', currentMonthFilter);
+
     const [histRes, dashRes] = await Promise.all([
-      fetch('/api/history'),
-      fetch(dashUrl)
+      fetch(`/api/history${histQs}`),
+      fetch(`/api/dashboard?${dashParams.toString()}`)
     ]);
     if (histRes.ok) {
       const h = await histRes.json();
@@ -474,10 +666,20 @@ function updateAuthUI(auth) {
   }
 }
 
+/* ============================================================================
+   RENDERIZAÇÃO DA OPERAÇÃO (FILA, COBRADOS, PAGOS, ERROS)
+   ============================================================================ */
+
+function isCurrentMonthActive() {
+  return !currentMonthFilter || currentMonthFilter === getCurrentMonthSP();
+}
+
 function getMergedItems() {
-  const sessionKeys = new Set(snapshot.items.map(i => `${i.telefone}_${i.status}`));
+  const includeSession = isCurrentMonthActive();
+  const activeSessionItems = includeSession ? snapshot.items : [];
+  const sessionKeys = new Set(activeSessionItems.map(i => `${i.telefone}_${i.status}`));
   const historyOnly = dbHistory.filter(h => !sessionKeys.has(`${h.telefone}_${h.status}`));
-  return [...snapshot.items, ...historyOnly];
+  return [...activeSessionItems, ...historyOnly];
 }
 
 function agruparClientesCobrados(items) {
@@ -528,12 +730,14 @@ function agruparClientesCobrados(items) {
 function render() {
   const all = getMergedItems();
   const cobradosUnicos = agruparClientesCobrados(all);
-  const cntFila = snapshot.items.filter(i => ['na_fila', 'processando', 'preparando'].includes(i.status)).length;
+  const sessionItems = isCurrentMonthActive() ? snapshot.items : [];
+
+  const cntFila = sessionItems.filter(i => ['na_fila', 'processando', 'preparando'].includes(i.status)).length;
   const cntEnv = cobradosUnicos.length;
   const cntPago = cobradosUnicos.filter(i => i.pago).length;
-  const cntDup = snapshot.items.filter(i => i.status === 'duplicado').length;
+  const cntDup = sessionItems.filter(i => i.status === 'duplicado').length;
   const cntErr = all.filter(i => i.status === 'erro').length;
-  const cntSemFatura = snapshot.items.filter(i => i.status === 'sem_fatura').length;
+  const cntSemFatura = sessionItems.filter(i => i.status === 'sem_fatura').length;
 
   $('cnt-na_fila').textContent = cntFila;
   $('cnt-enviado').textContent = cntEnv;
@@ -541,6 +745,7 @@ function render() {
   $('cnt-duplicado').textContent = cntDup;
   $('cnt-sem_fatura').textContent = cntSemFatura;
   $('cnt-erro').textContent = cntErr;
+  if ($('navQueueBadge')) $('navQueueBadge').textContent = cntFila;
 
   const badge = $('queueStateBadge');
   badge.className = `badge ${snapshot.status}`;
@@ -564,41 +769,43 @@ function render() {
 
   const sheets = snapshot.sheets || [];
   $('queuedCount').textContent = sheets.length;
-  $('queuedSheetsList').innerHTML = sheets.map(s => {
-    let statusText = '';
-    let actions = '';
-    const pulados = s.puladosJaEnviados > 0 ? ` • ${s.puladosJaEnviados} já enviados pulados` : '';
-    const prontos = typeof s.readyCount === 'number' ? s.readyCount : s.total;
-    const badgeQtd = s.status === 'aguardando_aprovacao' ? prontos : s.total;
+  $('queuedSheetsList').innerHTML = sheets.length
+    ? sheets.map(s => {
+        let statusText = '';
+        let actions = '';
+        const pulados = s.puladosJaEnviados > 0 ? ` • ${s.puladosJaEnviados} já enviados` : '';
+        const prontos = typeof s.readyCount === 'number' ? s.readyCount : s.total;
+        const badgeQtd = s.status === 'aguardando_aprovacao' ? prontos : s.total;
 
-    if (s.status === 'preparando') {
-      statusText = `Gerando links (${s.preparedCount}/${s.total})${pulados}`;
-      actions = `<button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Cancelar</button>`;
-    } else if (s.status === 'aguardando_aprovacao') {
-      statusText = `Lote pronto: ${prontos} para disparo (de ${s.total} lidos)${pulados}`;
-      actions = `
-        <div class="sheet-card-actions">
-          <button class="btn-approve" onclick="approveSheet('${s.id}')">Aprovar e Disparar</button>
-          <button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Descartar</button>
-        </div>`;
-    } else if (s.status === 'aprovada') statusText = `Aprovada (${prontos}) — Na fila`;
-    else if (s.status === 'disparando') statusText = 'Disparando agora...';
-    else if (s.status === 'concluida') statusText = `Concluída${pulados}`;
-    else statusText = 'Cancelada';
+        if (s.status === 'preparando') {
+          statusText = `Gerando links (${s.preparedCount}/${s.total})${pulados}`;
+          actions = `<button type="button" class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Cancelar</button>`;
+        } else if (s.status === 'aguardando_aprovacao') {
+          statusText = `Pronto: ${prontos} para envio (de ${s.total} lidos)${pulados}`;
+          actions = `
+            <div class="sheet-card-actions">
+              <button type="button" class="btn-approve" onclick="approveSheet('${s.id}')">Aprovar e Disparar</button>
+              <button type="button" class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Descartar</button>
+            </div>`;
+        } else if (s.status === 'aprovada') statusText = `Aprovada (${prontos}) — Na fila`;
+        else if (s.status === 'disparando') statusText = 'Disparando agora...';
+        else if (s.status === 'concluida') statusText = `Concluída${pulados}`;
+        else statusText = 'Cancelada';
 
-    return `
-      <li class="sheet-card">
-        <div class="sheet-card-top">
-          <strong>${s.fileName}</strong>
-          <span class="mono">${badgeQtd}</span>
-        </div>
-        <div class="sheet-card-status">${statusText}</div>
-        ${actions}
-      </li>`;
-  }).join('');
+        return `
+          <li class="sheet-card">
+            <div class="sheet-card-top">
+              <strong>${escapeHtml(s.fileName)}</strong>
+              <span class="mono">${badgeQtd}</span>
+            </div>
+            <div class="sheet-card-status">${statusText}</div>
+            ${actions}
+          </li>`;
+      }).join('')
+    : '<li class="sub" style="padding:4px 0;">Nenhum lote na fila atual.</li>';
 
   renderReviewPanel();
-  if (currentTab !== 'dashboard' && currentTab !== 'cohort' && currentTab !== 'coaching') renderTable(all);
+  if (currentSection === 'operacao') renderTable(all);
 }
 
 function formatarMensagemPreview(dialogId, item) {
@@ -609,12 +816,13 @@ function formatarMensagemPreview(dialogId, item) {
   const vars = {
     nome: item?.nome || 'Nome do Proprietário',
     valor: item?.valor || '0,00',
+    dias_atraso: item?.diasAposVencimento || '14 dias',
     multa: item?.valorMulta || '0,00',
     data_cancelamento: item?.dataMulta || '—',
     link: item?.linkPagamento || '(gerando link PIX...)'
   };
 
-  const rendered = rawTpl.replace(/\{(nome|valor|multa|data_cancelamento|link)\}/g, (_, k) => vars[k]);
+  const rendered = rawTpl.replace(/\{(nome|valor|dias_atraso|multa|data_cancelamento|link)\}/g, (_, k) => vars[k]);
   return escapeHtml(rendered).replace(/\*([^*]+)\*/g, '<strong>$1</strong>');
 }
 
@@ -622,7 +830,7 @@ function renderReviewPanel() {
   const panel = $('reviewPanel');
   const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
 
-  if (!pendingSheet || currentTab === 'dashboard' || currentTab === 'cohort' || currentTab === 'coaching') {
+  if (!pendingSheet || currentSection !== 'operacao') {
     panel.classList.add('hidden');
     return;
   }
@@ -683,20 +891,20 @@ $('previewClientSelect').addEventListener('change', e => {
   renderReviewPanel();
 });
 
-$('btnEditPreviewTpl').addEventListener('click', () => {
+$('btnEditPreviewTpl').addEventListener('click', async () => {
   const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
   if (!pendingSheet) return;
   const customMap = getCustomPreviewTemplates();
   const dlg = dialogCatalog.find(d => d.id === pendingSheet.dialogId) || dialogCatalog[0];
-  const atual = customMap[pendingSheet.dialogId] || (dlg ? dlg.previewTemplate : '');
-  const novo = prompt(
-    'Cole ou edite o texto da mensagem para visualização (use {nome}, {valor}, {multa}, {data_cancelamento}, {link}):',
-    atual
-  );
+  const defaultTpl = dlg ? dlg.previewTemplate : '';
+  const atual = customMap[pendingSheet.dialogId] || defaultTpl;
+
+  const novo = await showTemplateModal(atual, defaultTpl);
   if (novo !== null) {
     customMap[pendingSheet.dialogId] = novo;
     localStorage.setItem('nf_preview_templates', JSON.stringify(customMap));
     renderReviewPanel();
+    showToast('Texto de prévia atualizado.', 'success', 2500);
   }
 });
 
@@ -706,9 +914,11 @@ window.selectPreviewItem = itemId => {
   $('reviewPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 };
 
+$('tableQuickFilter').addEventListener('input', () => render());
+
 function renderTable(allItems) {
   const cobradosUnicos = agruparClientesCobrados(allItems);
-  const items = currentTab === 'enviado'
+  let items = currentTab === 'enviado'
     ? cobradosUnicos
     : currentTab === 'pago'
       ? cobradosUnicos.filter(i => i.pago)
@@ -718,8 +928,16 @@ function renderTable(allItems) {
           return i.status === currentTab;
         });
 
+  const q = ($('tableQuickFilter')?.value || '').trim().toLowerCase();
+  if (q) {
+    items = items.filter(it => {
+      const hay = `${it.nome || ''} ${it.nomeFantasia || ''} ${it.idCadastro || ''} ${it.telefone || ''} ${it.dialogLabel || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
   if (!items.length) {
-    $('tableBody').innerHTML = `<tr><td colspan="5" class="empty">Nenhum contato nesta aba.</td></tr>`;
+    $('tableBody').innerHTML = `<tr><td colspan="5" class="empty">Nenhum contato encontrado nesta aba para ${escapeHtml(formatMonthLabel(currentMonthFilter))}.</td></tr>`;
     return;
   }
 
@@ -748,47 +966,47 @@ function renderTable(allItems) {
       : null;
 
     if (item.status === 'preparando') {
-      detalhe = `<span class="sub">Buscando proprietário, link e multa (${item.dialogLabel || ''})...</span>`;
+      detalhe = `<span class="sub">Buscando proprietário, link e multa (${escapeHtml(item.dialogLabel || '')})...</span>`;
     } else if (item.status === 'na_fila') {
       detalhe = `
         <div>
-          <span style="font-size:11px; color:#C4B5FD; font-weight:600;">${item.dialogLabel || ''}</span>
+          <span style="font-size:11px; color:#C4B5FD; font-weight:600;">${escapeHtml(item.dialogLabel || '')}</span>
           ${item.linkPagamento ? ` • <a class="ok-text" href="${item.linkPagamento}" target="_blank">Link PIX ✓</a>` : ''}
         </div>
-        <div class="sub">Multa: <strong>R$ ${item.valorMulta || '0,00'}</strong> • Canc.: <strong>${item.dataMulta || '—'}</strong></div>`;
-      acoes = `<button class="btn-sm btn-retry" onclick="selectPreviewItem('${item.id}')">Prévia</button>`;
+        <div class="sub">Multa: <strong>R$ ${escapeHtml(item.valorMulta || '0,00')}</strong> • Canc.: <strong>${escapeHtml(item.dataMulta || '—')}</strong>${item.diasAposVencimento ? ` • Atraso: <strong>${escapeHtml(item.diasAposVencimento)}</strong>` : ''}</div>`;
+      acoes = `<button type="button" class="btn-sm btn-retry" onclick="selectPreviewItem('${item.id}')">Prévia</button>`;
     } else if (item.status === 'processando') {
       detalhe = '<span class="ok-text">Disparando no ChatGuru...</span>';
     } else if (item.status === 'enviado') {
       const tagPago = item.pago
-        ? ` <span style="background:rgba(16,185,129,0.18);color:#10B981;padding:2px 6px;border-radius:4px;font-weight:600;margin-left:6px;">Pago ✓</span>`
+        ? ` <span style="background:rgba(16,185,129,0.18);color:#34D399;padding:2px 6px;border-radius:4px;font-weight:600;margin-left:6px;">Pago ✓</span>`
         : '';
       const tagRegua = item.disparosCount > 1
         ? ` <span class="sub" style="margin-left:6px;">(${item.disparosCount} disparos na régua)</span>`
         : '';
-      detalhe = `<span class="ok-text">Cobrado (${item.dialogLabel || 'OK'})</span>${tagPago}${tagRegua}`;
+      detalhe = `<span class="ok-text">Cobrado (${escapeHtml(item.dialogLabel || 'OK')})</span>${tagPago}${tagRegua}`;
       acoes = `
         <div class="actions-group">
           ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
           ${item.chatUrl ? `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>` : ''}
         </div>`;
     } else if (item.status === 'duplicado') {
-      detalhe = `<span class="dup-text">${item.erro || 'Já enviado anteriormente'}</span>`;
+      detalhe = `<span class="dup-text">${escapeHtml(item.erro || 'Já enviado anteriormente')}</span>`;
       acoes = `
         <div class="actions-group">
           ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
           ${item.chatUrl ? `<a class="btn-sm btn-link" href="${item.chatUrl}" target="_blank">Abrir Chat</a>` : ''}
-          ${!item.fromDb ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Reenviar mesmo assim</button>` : ''}
+          ${!item.fromDb ? `<button type="button" class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Reenviar mesmo assim</button>` : ''}
         </div>`;
     } else if (item.status === 'sem_fatura') {
-      detalhe = `<span class="sub">${item.erro || 'Sem fatura em aberto no mês'}</span>`;
+      detalhe = `<span class="sub">${escapeHtml(item.erro || 'Sem fatura em aberto no mês')}</span>`;
       acoes = admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : '';
     } else if (item.status === 'erro') {
-      detalhe = `<span class="error-text">${item.erro || 'Falha no envio'}</span>`;
+      detalhe = `<span class="error-text">${escapeHtml(item.erro || 'Falha no envio')}</span>`;
       acoes = `
         <div class="actions-group">
           ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
-          ${!item.fromDb ? `<button class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Tentar novamente</button>` : ''}
+          ${!item.fromDb ? `<button type="button" class="btn-sm btn-retry" onclick="retryItem('${item.id}')">Tentar novamente</button>` : ''}
         </div>`;
     }
 
@@ -806,10 +1024,13 @@ function renderTable(allItems) {
   }).join('');
 }
 
+/* ============================================================================
+   DASHBOARD EXECUTIVO & MÉTRICAS POWER BI
+   ============================================================================ */
+
 function formatarPercentualBi(valor) {
   if (valor === null || valor === undefined || isNaN(Number(valor))) return '—';
   const num = Number(valor);
-  // Power BI retorna percentuais em decimal (ex: 0.0112 -> 1,12%)
   const pct = Math.abs(num) <= 1 ? num * 100 : num;
   return `${pct.toFixed(2).replace('.', ',')}%`;
 }
@@ -832,14 +1053,14 @@ async function loadBiDashboardMetrics() {
       const el = $('biKpiChurnGeral');
       el.textContent = formatarPercentualBi(data.churnGeral);
       const pct = data.churnGeral !== null ? (Math.abs(data.churnGeral) <= 1 ? data.churnGeral * 100 : data.churnGeral) : null;
-      el.style.color = pct === null ? '' : pct <= 2 ? '#10B981' : '#EF4444';
+      el.style.color = pct === null ? '' : pct <= 2 ? '#34D399' : '#FDA4AF';
     }
 
     if ($('biKpiChurnInadimplencia')) {
       const el = $('biKpiChurnInadimplencia');
       el.textContent = formatarPercentualBi(data.churnInadimplencia);
       const pct = data.churnInadimplencia !== null ? (Math.abs(data.churnInadimplencia) <= 1 ? data.churnInadimplencia * 100 : data.churnInadimplencia) : null;
-      el.style.color = pct === null ? '' : pct <= 2 ? '#10B981' : '#EF4444';
+      el.style.color = pct === null ? '' : pct <= 2 ? '#34D399' : '#FDA4AF';
     }
 
     if ($('biKpiRecuperacoesNec')) {
@@ -896,7 +1117,7 @@ function renderDashboard(data) {
   $('kpiRecuperado').textContent = (k.valor_total_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   $('kpiTaxaPagamento').textContent = `${taxaPag}% (${recuperados})`;
   $('kpiTempoMedio').textContent = formatarTempoMedio(k.tempo_medio_segundos);
-  $('syncStatusText').textContent = `${k.pendentes_verificacao || 0} faturas aguardando verificação de pagamento.`;
+  $('syncStatusText').textContent = `${k.pendentes_verificacao || 0} faturas em aberto`;
 
   if (dailyChartInstance) dailyChartInstance.destroy();
   dailyChartInstance = new Chart($('dailyChart'), {
@@ -933,8 +1154,8 @@ function renderDashboard(data) {
   });
 
   $('topErrorsList').innerHTML = (data.topErrors && data.topErrors.length)
-    ? data.topErrors.map(e => `<li><span class="error-text">${e.motivo}</span><strong class="mono">${e.qtd}</strong></li>`).join('')
-    : '<li class="sub">Nenhum erro registrado no banco.</li>';
+    ? data.topErrors.map(e => `<li><span class="error-text">${escapeHtml(e.motivo)}</span><strong class="mono">${e.qtd}</strong></li>`).join('')
+    : '<li class="sub">Nenhum erro registrado neste período.</li>';
 }
 
 $('dashboardBatchFilter').addEventListener('change', e => {
@@ -962,51 +1183,58 @@ $('btnSyncPayments').addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar pagamentos.');
     updateSyncProgressBars({ running: false });
-    alert(`Verificação concluída!\nVerificados: ${data.verificados}\nNovos pagos: ${data.novosPagos}\nRecuperados pós-disparo: ${data.novosRecuperados}`);
+    showToast(
+      `Verificação concluída: ${data.verificados} faturas checadas • ${data.novosPagos} novos pagos • ${data.novosRecuperados} recuperados.`,
+      'success',
+      6000
+    );
     await loadHistoryAndDashboard();
   } catch (err) {
     updateSyncProgressBars({ running: false });
-    alert(err.message);
+    showToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Verificar Pagamentos';
   }
 });
 
+/* ============================================================================
+   AÇÕES DE FILA E UPLOAD
+   ============================================================================ */
+
 window.approveSheet = async id => {
   const res = await fetch(`/api/queue/approve/${id}`, { method: 'POST' });
   const data = await res.json();
-  if (!res.ok) alert(data.error || 'Erro ao aprovar planilha.');
+  if (!res.ok) {
+    showToast(data.error || 'Erro ao aprovar lote.', 'error');
+  } else {
+    showToast('Lote aprovado e iniciado na fila de disparos!', 'success', 3000);
+  }
 };
+
 window.discardSheet = async id => {
-  if (confirm('Descartar esta planilha?')) await fetch(`/api/queue/discard/${id}`, { method: 'POST' });
+  const ok = await showConfirmModal({
+    title: 'Descartar Lote',
+    message: 'Tem certeza que deseja descartar este lote da fila de preparação?',
+    confirmText: 'Descartar',
+    danger: true
+  });
+  if (ok) {
+    await fetch(`/api/queue/discard/${id}`, { method: 'POST' });
+    showToast('Lote descartado.', 'info', 2500);
+  }
 };
-window.retryItem = async id => { await fetch(`/api/queue/retry/${id}`, { method: 'POST' }); };
+
+window.retryItem = async id => {
+  await fetch(`/api/queue/retry/${id}`, { method: 'POST' });
+};
 
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     currentTab = btn.dataset.tab;
-
-    $('tableView').classList.add('hidden');
-    $('dashboardView').classList.add('hidden');
-    $('cohortView').classList.add('hidden');
-    $('coachingView').classList.add('hidden');
-
-    if (currentTab === 'dashboard') {
-      $('dashboardView').classList.remove('hidden');
-      loadHistoryAndDashboard();
-    } else if (currentTab === 'cohort') {
-      $('cohortView').classList.remove('hidden');
-      loadCohortData();
-    } else if (currentTab === 'coaching') {
-      $('coachingView').classList.remove('hidden');
-      loadCoachingState();
-    } else {
-      $('tableView').classList.remove('hidden');
-      render();
-    }
+    render();
   });
 });
 
@@ -1030,33 +1258,19 @@ $('filtroSelect').addEventListener('change', e => {
   if (sugerido) {
     if (dialogCategoryFilter !== 'todos' && dialogCategoryFilter !== sugerido.categoria) {
       dialogCategoryFilter = 'todos';
-      document.querySelectorAll('.dialog-cat-btn').forEach(b => {
-        const isAll = b.dataset.cat === 'todos';
-        b.classList.toggle('active', isAll);
-        b.style.background = isAll ? 'var(--purple-deep)' : '';
-        b.style.color = isAll ? 'var(--lilac-text)' : '';
-        b.style.borderColor = isAll ? 'var(--purple-main)' : '';
-      });
+      document.querySelectorAll('.cat-pill').forEach(b => b.classList.toggle('active', b.dataset.cat === 'todos'));
       renderDialogOptions();
     }
     $('dialogoSelect').value = sugerido.id;
   }
 });
 
-let loadSourceMode = 'powerbi'; // 'powerbi' | 'file'
+let loadSourceMode = 'powerbi';
 
 document.querySelectorAll('.source-tab').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.source-tab').forEach(b => {
-      b.classList.remove('active');
-      b.style.background = 'transparent';
-      b.style.color = 'var(--text-muted)';
-      b.style.borderColor = 'transparent';
-    });
+    document.querySelectorAll('.source-tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    btn.style.background = 'var(--purple-deep)';
-    btn.style.color = 'var(--lilac-text)';
-    btn.style.borderColor = 'var(--purple-main)';
 
     loadSourceMode = btn.dataset.source;
     const isFile = loadSourceMode === 'file';
@@ -1089,7 +1303,7 @@ $('uploadForm').addEventListener('submit', async e => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Erro ao puxar dados do Power BI');
-      alert(`Power BI sincronizado: ${data.total} clientes enviados para preparação (de ${data.totalLidoBI} lidos no BI).`);
+      showToast(`Power BI sincronizado: ${data.total} clientes enviados para preparação (de ${data.totalLidoBI} lidos).`, 'success', 5000);
     } else {
       const file = $('fileInput').files[0];
       if (!file) throw new Error('Selecione uma planilha CSV ou XLSX antes de carregar.');
@@ -1112,9 +1326,10 @@ $('uploadForm').addEventListener('submit', async e => {
 
       $('fileInput').value = '';
       $('fileNameLabel').textContent = 'Selecionar CSV ou XLSX';
+      showToast(`Planilha carregada: ${data.total} clientes em preparação.`, 'success', 4500);
     }
   } catch (err) {
-    alert(err.message);
+    showToast(err.message, 'error', 6000);
   } finally {
     btn.disabled = false;
     btn.textContent = loadSourceMode === 'file' ? 'Carregar Planilha e Gerar Links' : 'Puxar do Power BI';
@@ -1124,10 +1339,28 @@ $('uploadForm').addEventListener('submit', async e => {
 $('btnPause').addEventListener('click', () => {
   fetch(snapshot.status === 'paused' ? '/api/queue/resume' : '/api/queue/pause', { method: 'POST' });
 });
-$('btnCancel').addEventListener('click', () => {
-  if (confirm('Cancelar todos os disparos pendentes na fila?')) fetch('/api/queue/cancel', { method: 'POST' });
+
+$('btnCancel').addEventListener('click', async () => {
+  const ok = await showConfirmModal({
+    title: 'Cancelar Disparos Pendentes',
+    message: 'Deseja cancelar todos os disparos que ainda estão aguardando na fila?',
+    confirmText: 'Cancelar Fila',
+    danger: true
+  });
+  if (ok) {
+    await fetch('/api/queue/cancel', { method: 'POST' });
+    showToast('Fila de disparos cancelada.', 'warning');
+  }
 });
-$('btnClear').addEventListener('click', () => fetch('/api/queue/clear', { method: 'POST' }));
+
+$('btnClear').addEventListener('click', () => {
+  fetch('/api/queue/clear', { method: 'POST' });
+  showToast('Sessão visual limpa.', 'info', 2500);
+});
+
+/* ============================================================================
+   AUTENTICAÇÃO NEXT FIT, POWER BI E CHATGURU WEB
+   ============================================================================ */
 
 $('loginForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -1158,6 +1391,13 @@ $('loginForm').addEventListener('submit', async e => {
 });
 
 $('btnLogout').addEventListener('click', async () => {
+  const ok = await showConfirmModal({
+    title: 'Encerrar Sessão',
+    message: 'Deseja sair do painel administrativo Next Fit?',
+    confirmText: 'Sair',
+    danger: true
+  });
+  if (!ok) return;
   await fetch('/api/auth/logout', { method: 'POST' });
   updateAuthUI({ connected: false });
 });
@@ -1188,8 +1428,8 @@ $('globalSearch').addEventListener('input', e => {
       ? rows.map(r => `
           <div class="search-item">
             <div>
-              <strong>${r.nome}</strong> <span class="mono sub">${r.tel}</span>
-              <div class="sub">${r.status} • ${r.info}</div>
+              <strong>${escapeHtml(r.nome)}</strong> <span class="mono sub">${escapeHtml(r.tel)}</span>
+              <div class="sub">${escapeHtml(r.status)} • ${escapeHtml(r.info)}</div>
             </div>
             ${r.url ? `<a class="btn-sm btn-link" href="${r.url}" target="_blank">Chat</a>` : ''}
           </div>`).join('')
@@ -1226,26 +1466,35 @@ $('pbiPill').addEventListener('click', async () => {
   const res = await fetch('/api/powerbi/status');
   const data = await res.json();
   if (data.authenticated) {
-    if (confirm(`Deseja desconectar a conta Power BI (${data.userEmail})?`)) {
+    const ok = await showConfirmModal({
+      title: 'Desconectar Power BI',
+      message: `Deseja desconectar a conta Microsoft Power BI (${data.userEmail})?`,
+      confirmText: 'Desconectar',
+      danger: true
+    });
+    if (ok) {
       await fetch('/api/powerbi/logout', { method: 'POST' });
       await refreshPbiStatus();
+      showToast('Conta Power BI desconectada.', 'info');
     }
     return;
   }
 
   const startRes = await fetch('/api/powerbi/device-login', { method: 'POST' });
   const startData = await startRes.json();
-  if (!startRes.ok) return alert(startData.error || 'Erro ao iniciar login Power BI');
+  if (!startRes.ok) return showToast(startData.error || 'Erro ao iniciar login Power BI', 'error');
 
   $('pbiVerifyLink').href = startData.verificationUri;
   $('pbiUserCode').textContent = startData.userCode;
   $('pbiDeviceBox').classList.remove('hidden');
+  showToast('Código Microsoft gerado! Autorize no link exibido à esquerda.', 'info', 5000);
 
   const poll = setInterval(async () => {
     const st = await (await fetch('/api/powerbi/status')).json();
     if (st.authenticated || !st.pendingDeviceCode) {
       clearInterval(poll);
       await refreshPbiStatus();
+      if (st.authenticated) showToast('Power BI conectado com sucesso!', 'success');
     }
   }, 3000);
 });
@@ -1253,6 +1502,10 @@ $('pbiPill').addEventListener('click', async () => {
 document.addEventListener('click', e => {
   if (!e.target.closest('.search-box')) $('searchResults').classList.add('hidden');
 });
+
+/* ============================================================================
+   COACHING & AUDITORIA IA
+   ============================================================================ */
 
 let cachedAuditsList = [];
 let currentRenderedAudit = null;
@@ -1285,9 +1538,16 @@ $('cgWebPill').addEventListener('click', async () => {
   const res = await fetch('/api/chatguru-web/status');
   const data = await res.json();
   if (data.connected) {
-    if (confirm(`Deseja desconectar a sessão web do ChatGuru (${data.userEmail})?`)) {
+    const ok = await showConfirmModal({
+      title: 'Desconectar ChatGuru Web',
+      message: `Deseja desconectar a sessão web compartilhada do ChatGuru (${data.userEmail})?`,
+      confirmText: 'Desconectar',
+      danger: true
+    });
+    if (ok) {
       await fetch('/api/chatguru-web/logout', { method: 'POST' });
       await refreshCgWebStatus();
+      showToast('Sessão ChatGuru desconectada.', 'info');
     }
     return;
   }
@@ -1339,7 +1599,8 @@ $('cgLoginForm').addEventListener('submit', async e => {
     $('cgPasswordInput').value = '';
     $('cgCookieInput').value = '';
     await refreshCgWebStatus();
-    if (currentTab === 'coaching') await loadCoachingState();
+    showToast('ChatGuru Web conectado e salvo para toda a equipe!', 'success');
+    if (currentSection === 'coaching') await loadCoachingState();
   } catch (err) {
     $('cgLoginError').textContent = err.message;
     $('cgLoginError').classList.remove('hidden');
@@ -1362,10 +1623,11 @@ $('addAgentForm').addEventListener('submit', async e => {
     body: JSON.stringify({ id, nome })
   });
   const data = await res.json();
-  if (!res.ok) return alert(data.error || 'Erro ao adicionar agente');
+  if (!res.ok) return showToast(data.error || 'Erro ao adicionar agente', 'error');
   $('newAgentIdInput').value = '';
   $('newAgentNameInput').value = '';
   $('addAgentModal').classList.add('hidden');
+  showToast('Agente adicionado com sucesso!', 'success');
   await loadCoachingState();
   $('auditAgentSelect').value = id;
   await loadAuditsForSelectedAgent();
@@ -1377,17 +1639,17 @@ $('btnOpenGeminiKey').addEventListener('click', () => {
 
 $('btnSaveGeminiKey').addEventListener('click', async () => {
   const apiKey = $('geminiApiKeyInput').value.trim();
-  if (!apiKey) return alert('Cole a chave da API do Gemini.');
+  if (!apiKey) return showToast('Cole a chave da API do Gemini.', 'warning');
   const res = await fetch('/api/ai-coach/gemini-key', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ apiKey })
   });
   const data = await res.json();
-  if (!res.ok) return alert(data.error || 'Erro ao salvar chave');
+  if (!res.ok) return showToast(data.error || 'Erro ao salvar chave', 'error');
   $('geminiApiKeyInput').value = '';
   $('geminiKeyBanner').classList.add('hidden');
-  alert('Chave do Google Gemini salva com sucesso!');
+  showToast('Chave do Google Gemini salva com sucesso!', 'success');
 });
 
 function renderKnowledgeBase(kb) {
@@ -1526,6 +1788,7 @@ window.copyAudit1on1 = async btn => {
   await navigator.clipboard.writeText(texto);
   const orig = btn.textContent;
   btn.textContent = 'Copiado ✓';
+  showToast('Resumo 1:1 copiado para a área de transferência.', 'success', 2500);
   setTimeout(() => { btn.textContent = orig; }, 1800);
 };
 
@@ -1535,7 +1798,7 @@ window.exportAuditPdf = () => {
   const ev = r.evolucao || {};
   const dataFmt = formatarDataHoraBR(currentRenderedAudit.created_at);
   const win = window.open('', '_blank', 'width=920,height=780');
-  if (!win) return alert('Permita pop-ups no navegador para exportar o PDF.');
+  if (!win) return showToast('Permita pop-ups no navegador para exportar o PDF.', 'warning');
 
   const evolucaoSection = ev.tem_historico ? `
     <div class="box">
@@ -1609,7 +1872,11 @@ function renderAuditReport(audit) {
   let deltaBadge = '';
   if (ev.tem_historico) {
     const d = Number(ev.delta_score || 0);
-    const dColor = d > 0 ? 'background:rgba(16,185,129,0.16);color:#34D399;' : d < 0 ? 'background:rgba(244,63,94,0.16);color:#FDA4AF;' : 'background:rgba(255,255,255,0.08);color:#A1A1AA;';
+    const dColor = d > 0
+      ? 'background:rgba(16,185,129,0.16);color:#34D399;'
+      : d < 0
+        ? 'background:rgba(244,63,94,0.16);color:#FDA4AF;'
+        : 'background:rgba(255,255,255,0.08);color:#A1A1AA;';
     const dLabel = d > 0 ? `+${d} pts` : `${d} pts`;
     deltaBadge = `<div class="badge" style="${dColor} margin-top:4px;">${dLabel} vs. anterior</div>`;
   }
@@ -1705,20 +1972,15 @@ async function refreshCgWebStatus() {
     const res = await fetch('/api/chatguru-web/status');
     const data = await res.json();
     const pill = $('cgWebPill');
-    const dot = $('cgWebDot');
     const label = $('cgWebLabel');
     if (!pill) return;
 
     if (data.connected) {
-      pill.classList.remove('disconnected');
       pill.classList.add('connected');
-      if (dot) dot.style.background = '#10B981';
       if (label) label.textContent = `Guru: ${data.userEmail || 'Conectado'}`;
     } else {
       pill.classList.remove('connected');
-      pill.classList.add('disconnected');
-      if (dot) dot.style.background = '#EF4444';
-      if (label) label.textContent = 'Conectar ChatGuru';
+      if (label) label.textContent = 'ChatGuru';
     }
   } catch (err) {
     console.warn('Erro ao verificar status do ChatGuru:', err);
@@ -1804,8 +2066,9 @@ $('btnUpdateKnowledge').addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao atualizar conhecimento');
     renderKnowledgeBase(data.knowledgeBase);
+    showToast('Central de Conhecimento atualizada com sucesso!', 'success');
   } catch (err) {
-    alert(err.message);
+    showToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Atualizar Conhecimento';
@@ -1815,7 +2078,7 @@ $('btnUpdateKnowledge').addEventListener('click', async () => {
 $('btnRunAudit').addEventListener('click', async () => {
   const sel = $('auditAgentSelect');
   const agentId = sel.value;
-  if (!agentId) return alert('Selecione o agente que deseja auditar.');
+  if (!agentId) return showToast('Selecione o agente que deseja auditar.', 'warning');
   const agentName = sel.options[sel.selectedIndex]?.text.replace(/\s*\([a-f0-9]{4}\)$/i, '') || 'Agente';
   const maxChats = Number($('auditSampleCount').value || 15);
 
@@ -1832,12 +2095,33 @@ $('btnRunAudit').addEventListener('click', async () => {
     if (!res.ok) throw new Error(data.error || 'Erro ao auditar agente');
     await loadAuditsForSelectedAgent();
     renderAuditReport(data.audit);
+    showToast(`Auditoria de ${agentName} concluída!`, 'success');
   } catch (err) {
-    alert(err.message);
+    showToast(err.message, 'error');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Analisar Agente';
   }
+});
+
+// Fecha modais ao pressionar ESC ou clicar fora do cartão
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    ['confirmModal', 'editTemplateModal', 'cgLoginModal', 'addAgentModal'].forEach(id => {
+      const el = $(id);
+      if (el && !el.classList.contains('hidden')) {
+        el.querySelector('.close-modal')?.click();
+      }
+    });
+  }
+});
+
+document.querySelectorAll('.modal').forEach(modalEl => {
+  modalEl.addEventListener('click', e => {
+    if (e.target === modalEl) {
+      modalEl.querySelector('.close-modal')?.click();
+    }
+  });
 });
 
 init();

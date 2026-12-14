@@ -45,8 +45,14 @@ const TEMPLATE_NAME_SQL = `
   END
 `;
 
-async function getCohortStats() {
+async function getCohortStats(month = null) {
   if (!pool) return { cohorts: [], summary: {} };
+
+  const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
+  const monthFilterSql = validMonth
+    ? `AND TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1`
+    : '';
+  const params = validMonth ? [validMonth] : [];
 
   const cohortsRes = await pool.query(`
     WITH base AS (
@@ -69,7 +75,8 @@ async function getCohortStats() {
         ${ELAPSED_DAYS_SQL} AS dias_para_pagar
       FROM dispatch_logs l
       LEFT JOIN dispatch_batches b ON b.id = l.batch_id
-      WHERE l.status = 'enviado' OR l.status IS NULL
+      WHERE (l.status = 'enviado' OR l.status IS NULL)
+      ${monthFilterSql}
     )
     SELECT
       cohort_id,
@@ -91,7 +98,11 @@ async function getCohortStats() {
     GROUP BY cohort_id
     ORDER BY MIN(enviado_em) DESC
     LIMIT 250
-  `);
+  `, params);
+
+  const summaryMonthSql = validMonth
+    ? `AND TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1`
+    : '';
 
   const summaryRes = await pool.query(`
     WITH faturas_unicas AS (
@@ -104,16 +115,17 @@ async function getCohortStats() {
         BOOL_OR(COALESCE(recuperado, FALSE)) AS fatura_recuperada,
         MAX(valor_recuperado) FILTER (WHERE recuperado = TRUE) AS valor_recuperado_fatura
       FROM dispatch_logs
-      WHERE status = 'enviado' OR status IS NULL
+      WHERE (status = 'enviado' OR status IS NULL)
+      ${summaryMonthSql}
       GROUP BY chave_fatura
     )
     SELECT
-      (SELECT COUNT(*)::int FROM dispatch_logs WHERE status = 'enviado' OR status IS NULL) AS total_disparos,
+      (SELECT COUNT(*)::int FROM dispatch_logs WHERE (status = 'enviado' OR status IS NULL) ${summaryMonthSql}) AS total_disparos,
       COUNT(*)::int AS faturas_cobradas,
       COUNT(*) FILTER (WHERE fatura_recuperada = TRUE)::int AS pagos_unicos,
       COALESCE(SUM(valor_recuperado_fatura) FILTER (WHERE fatura_recuperada = TRUE), 0)::float AS valor_recuperado_unico
     FROM faturas_unicas
-  `);
+  `, params);
 
   return {
     cohorts: cohortsRes.rows,
@@ -635,12 +647,25 @@ async function markRetroactiveTagApplied(telefone, tipo) {
   }
 }
 
-async function getRecentHistory() {
+async function getRecentHistory(limit = 2000, month = null) {
+  const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
   if (pool) {
-    const res = await pool.query(`SELECT * FROM dispatch_logs ORDER BY enviado_em DESC`);
+    if (validMonth) {
+      const res = await pool.query(
+        `SELECT * FROM dispatch_logs
+         WHERE TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1
+         ORDER BY enviado_em DESC LIMIT $2`,
+        [validMonth, limit]
+      );
+      return res.rows;
+    }
+    const res = await pool.query(`SELECT * FROM dispatch_logs ORDER BY enviado_em DESC LIMIT $1`, [limit]);
     return res.rows;
   }
-  return readLocal().sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em));
+  return readLocal()
+    .filter(l => !validMonth || String(l.enviado_em || '').startsWith(validMonth))
+    .sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em))
+    .slice(0, limit);
 }
 
 async function searchLogs(query) {
@@ -665,8 +690,9 @@ async function searchLogs(query) {
     .slice(0, 50);
 }
 
-async function getDashboardStats(period = 'all', batchId = null) {
+async function getDashboardStats(period = 'all', batchId = null, month = null) {
   if (pool) {
+    const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
     let dateFilter = 'TRUE';
     if (period === 'day') {
       dateFilter = `DATE(enviado_em AT TIME ZONE 'America/Sao_Paulo') = DATE(NOW() AT TIME ZONE 'America/Sao_Paulo')`;
@@ -676,8 +702,9 @@ async function getDashboardStats(period = 'all', batchId = null) {
       dateFilter = `DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') = DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')`;
     }
 
-    const params = [batchId || null];
+    const params = [batchId || null, validMonth];
     const batchCondition = `AND ($1::varchar IS NULL OR COALESCE(batch_id, 'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')) = $1)`;
+    const monthCondition = `AND ($2::varchar IS NULL OR TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $2)`;
 
     const kpiRes = await pool.query(`
       WITH filtered AS (
@@ -689,7 +716,7 @@ async function getDashboardStats(period = 'all', batchId = null) {
             telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
           ) AS chave_fatura
         FROM dispatch_logs
-        WHERE ${dateFilter} ${batchCondition}
+        WHERE ${dateFilter} ${batchCondition} ${monthCondition}
       ),
       faturas_unicas AS (
         SELECT
@@ -730,7 +757,7 @@ async function getDashboardStats(period = 'all', batchId = null) {
       FROM faturas_unicas
     `, params);
 
-    const dailyFilter = (period === 'all' && !batchId)
+    const dailyFilter = (period === 'all' && !batchId && !validMonth)
       ? `enviado_em >= NOW() - INTERVAL '14 days'`
       : dateFilter;
 
@@ -742,7 +769,7 @@ async function getDashboardStats(period = 'all', batchId = null) {
         COUNT(*) FILTER (WHERE recuperado = TRUE)::int AS recuperados,
         COUNT(*) FILTER (WHERE status = 'erro')::int AS erros
       FROM dispatch_logs
-      WHERE ${dailyFilter} ${batchCondition}
+      WHERE ${dailyFilter} ${batchCondition} ${monthCondition}
       GROUP BY dia, data_ord
       ORDER BY data_ord ASC
     `, params);
@@ -752,7 +779,7 @@ async function getDashboardStats(period = 'all', batchId = null) {
         COALESCE(LEFT(erro, 65), 'Erro desconhecido') AS motivo,
         COUNT(*)::int AS qtd
       FROM dispatch_logs
-      WHERE status = 'erro' AND ${dateFilter} ${batchCondition}
+      WHERE status = 'erro' AND ${dateFilter} ${batchCondition} ${monthCondition}
       GROUP BY motivo
       ORDER BY qtd DESC
       LIMIT 6
@@ -774,11 +801,12 @@ async function getDashboardStats(period = 'all', batchId = null) {
         MIN(l.enviado_em) AS iniciado_em
       FROM dispatch_logs l
       LEFT JOIN dispatch_batches b ON b.id = l.batch_id
-      WHERE l.status = 'enviado' OR l.status IS NULL
+      WHERE (l.status = 'enviado' OR l.status IS NULL)
+        AND ($1::varchar IS NULL OR TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1)
       GROUP BY 1
       ORDER BY MIN(l.enviado_em) DESC
       LIMIT 250
-    `);
+    `, [validMonth]);
 
     return {
       kpis: kpiRes.rows[0],
