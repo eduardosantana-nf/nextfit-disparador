@@ -397,7 +397,7 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
 app.get('/api/history', requireAuth, async (req, res) => {
   try {
     const month = String(req.query.month || '').trim() || null;
-    const rows = await db.getRecentHistory(2000, month);
+    const rows = await db.getRecentHistory(10000, month);
     res.json({ rows });
   } catch (err) {
     res.status(500).json({ error: err.message });

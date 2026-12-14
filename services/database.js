@@ -675,23 +675,29 @@ async function markRetroactiveTagApplied(telefone, tipo) {
   }
 }
 
-async function getRecentHistory(limit = 5000, month = null) {
+async function getRecentHistory(limit = 10000, month = null) {
   const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
   if (pool) {
     if (validMonth) {
       const res = await pool.query(
         `SELECT * FROM dispatch_logs
          WHERE TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1
+           AND (status IN ('enviado', 'erro') OR status IS NULL)
          ORDER BY enviado_em DESC LIMIT $2`,
         [validMonth, limit]
       );
       return res.rows;
     }
-    const res = await pool.query(`SELECT * FROM dispatch_logs ORDER BY enviado_em DESC LIMIT $1`, [limit]);
+    const res = await pool.query(
+      `SELECT * FROM dispatch_logs
+       WHERE (status IN ('enviado', 'erro') OR status IS NULL)
+       ORDER BY enviado_em DESC LIMIT $1`,
+      [limit]
+    );
     return res.rows;
   }
   return readLocal()
-    .filter(l => !validMonth || String(l.enviado_em || '').startsWith(validMonth))
+    .filter(l => (!validMonth || String(l.enviado_em || '').startsWith(validMonth)) && (!l.status || ['enviado', 'erro'].includes(l.status)))
     .sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em))
     .slice(0, limit);
 }
