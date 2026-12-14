@@ -779,9 +779,30 @@ function isCurrentMonthActive() {
 function getMergedItems() {
   const includeSession = isCurrentMonthActive();
   const activeSessionItems = includeSession ? snapshot.items : [];
-  const sessionKeys = new Set(activeSessionItems.map(i => `${i.telefone}_${i.status}`));
+
+  const dbPaidMap = new Map();
+  for (const h of dbHistory) {
+    if (h.pago || h.recuperado) {
+      dbPaidMap.set(`${h.telefone}_${h.idCadastro}`, h);
+      dbPaidMap.set(`${h.telefone}_*`, h);
+    }
+  }
+
+  const enrichedSession = activeSessionItems.map(item => {
+    if (item.status !== 'enviado') return item;
+    const dbMatch = dbPaidMap.get(`${item.telefone}_${item.idCadastro}`) || dbPaidMap.get(`${item.telefone}_*`);
+    if (!dbMatch) return item;
+    return {
+      ...item,
+      pago: Boolean(item.pago || dbMatch.pago),
+      recuperado: Boolean(item.recuperado || dbMatch.recuperado),
+      dataPagamento: item.dataPagamento || dbMatch.dataPagamento
+    };
+  });
+
+  const sessionKeys = new Set(enrichedSession.map(i => `${i.telefone}_${i.status}`));
   const historyOnly = dbHistory.filter(h => !sessionKeys.has(`${h.telefone}_${h.status}`));
-  return [...activeSessionItems, ...historyOnly];
+  return [...enrichedSession, ...historyOnly];
 }
 
 function agruparClientesCobrados(items) {
@@ -794,28 +815,20 @@ function agruparClientesCobrados(items) {
       ? new Date(item.ultimoEnvio).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7)
       : 'atual';
     const idNorm = item.idCadastro && item.idCadastro !== '-' ? String(item.idCadastro).trim() : '';
-    const chaveClienteMes = idNorm
-      ? `cli_${idNorm}_${mesRef}`
-      : item.faturaId
-        ? `fat_${item.faturaId}`
+    const chaveFatura = item.faturaId
+      ? `fat_${String(item.faturaId).trim()}`
+      : idNorm
+        ? `cli_${idNorm}_${mesRef}`
         : `tel_${item.telefone}_${mesRef}`;
 
-    const existente = map.get(chaveClienteMes);
+    const existente = map.get(chaveFatura);
     if (!existente) {
-      map.set(chaveClienteMes, { ...item, disparosCount: 1 });
+      map.set(chaveFatura, { ...item, disparosCount: 1 });
     } else {
-      if (existente.faturaId && item.faturaId && String(existente.faturaId) !== String(item.faturaId)) {
-        const chaveSeparada = `${chaveClienteMes}_fat_${item.faturaId}`;
-        if (!map.has(chaveSeparada)) {
-          map.set(chaveSeparada, { ...item, disparosCount: 1 });
-        }
-        continue;
-      }
-
       const dataAtual = new Date(item.ultimoEnvio || 0).getTime();
       const dataExistente = new Date(existente.ultimoEnvio || 0).getTime();
       const maisRecente = dataAtual >= dataExistente ? item : existente;
-      map.set(chaveClienteMes, {
+      map.set(chaveFatura, {
         ...maisRecente,
         faturaId: maisRecente.faturaId || existente.faturaId || item.faturaId || null,
         pago: Boolean(existente.pago || item.pago),
