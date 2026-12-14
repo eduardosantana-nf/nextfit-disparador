@@ -780,29 +780,26 @@ function getMergedItems() {
   const includeSession = isCurrentMonthActive();
   const activeSessionItems = includeSession ? snapshot.items : [];
 
-  const dbPaidMap = new Map();
-  for (const h of dbHistory) {
-    if (h.pago || h.recuperado) {
-      dbPaidMap.set(`${h.telefone}_${h.idCadastro}`, h);
-      dbPaidMap.set(`${h.telefone}_*`, h);
-    }
-  }
+  // Considera um item "enviado" da sessão já persistido se existir no dbHistory com mesmo telefone, ID e horário próximo
+  const isAlreadyInDb = item => {
+    const idNorm = String(item.idCadastro || '-').trim();
+    const tsItem = item.ultimoEnvio ? new Date(item.ultimoEnvio).getTime() : 0;
 
-  const enrichedSession = activeSessionItems.map(item => {
-    if (item.status !== 'enviado') return item;
-    const dbMatch = dbPaidMap.get(`${item.telefone}_${item.idCadastro}`) || dbPaidMap.get(`${item.telefone}_*`);
-    if (!dbMatch) return item;
-    return {
-      ...item,
-      pago: Boolean(item.pago || dbMatch.pago),
-      recuperado: Boolean(item.recuperado || dbMatch.recuperado),
-      dataPagamento: item.dataPagamento || dbMatch.dataPagamento
-    };
+    return dbHistory.some(h => {
+      if (h.status !== 'enviado') return false;
+      if (h.telefone !== item.telefone) return false;
+      if (String(h.idCadastro || '-').trim() !== idNorm) return false;
+      if (!tsItem || !h.ultimoEnvio) return true;
+      return Math.abs(new Date(h.ultimoEnvio).getTime() - tsItem) < 120000;
+    });
+  };
+
+  const pendingSessionItems = activeSessionItems.filter(item => {
+    if (item.status !== 'enviado') return true;
+    return !isAlreadyInDb(item);
   });
 
-  const sessionKeys = new Set(enrichedSession.map(i => `${i.telefone}_${i.status}`));
-  const historyOnly = dbHistory.filter(h => !sessionKeys.has(`${h.telefone}_${h.status}`));
-  return [...enrichedSession, ...historyOnly];
+  return [...pendingSessionItems, ...dbHistory];
 }
 
 function agruparClientesCobrados(items) {

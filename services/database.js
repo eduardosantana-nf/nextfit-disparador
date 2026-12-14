@@ -110,7 +110,7 @@ async function getCohortStats(month = null) {
     WITH faturas_unicas AS (
       SELECT
         COALESCE(
-          NULLIF(id_cadastro, ''),
+          NULLIF(NULLIF(TRIM(id_cadastro), ''), '-'),
           telefone
         ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura,
         BOOL_OR(COALESCE(recuperado, FALSE)) AS fatura_recuperada,
@@ -675,7 +675,7 @@ async function markRetroactiveTagApplied(telefone, tipo) {
   }
 }
 
-async function getRecentHistory(limit = 2000, month = null) {
+async function getRecentHistory(limit = 5000, month = null) {
   const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
   if (pool) {
     if (validMonth) {
@@ -739,7 +739,7 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
         SELECT
           *,
           COALESCE(
-            NULLIF(id_cadastro, ''),
+            NULLIF(NULLIF(TRIM(id_cadastro), ''), '-'),
             telefone
           ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura
         FROM dispatch_logs
@@ -840,7 +840,7 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
         SELECT
           *,
           COALESCE(
-            NULLIF(id_cadastro, ''),
+            NULLIF(NULLIF(TRIM(id_cadastro), ''), '-'),
             telefone
           ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura
         FROM dispatch_logs
