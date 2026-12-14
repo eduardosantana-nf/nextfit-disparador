@@ -324,6 +324,18 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   }
 });
 
+app.get('/api/dashboard/bi-metrics', requireAuth, async (req, res) => {
+  try {
+    if (!powerbi.getAuthStatus().authenticated) {
+      return res.json({ connected: false });
+    }
+    const metrics = await powerbi.buscarMetricasDesempenhoBI();
+    res.json({ connected: true, ...metrics });
+  } catch (err) {
+    res.status(500).json({ connected: true, error: err.message });
+  }
+});
+
 let isSyncingPayments = false;
 
 app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {

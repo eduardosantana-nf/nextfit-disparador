@@ -16,6 +16,10 @@ const PBI_CONFIG = {
   visualId: process.env.POWERBI_VISUAL_ID || '4a9ecbeb8ea038ee3356',
   visualIdCancelados: process.env.POWERBI_VISUAL_ID_CANCELADOS || 'cd8db8dc22a9b008723c',
   modelId: Number(process.env.POWERBI_MODEL_ID || 5485333),
+  desempenhoWorkspaceId: process.env.POWERBI_DESEMPENHO_WORKSPACE_ID || 'f25ad1fd-3693-4e52-b466-fba5d97cfb48',
+  desempenhoDatasetId: process.env.POWERBI_DESEMPENHO_DATASET_ID || '52395001-1184-49bd-971d-aa1f96c03b96',
+  desempenhoModelId: Number(process.env.POWERBI_DESEMPENHO_MODEL_ID || 5260636),
+  desempenhoReportId: process.env.POWERBI_DESEMPENHO_REPORT_ID || '',
   wabiBaseUrl: process.env.POWERBI_WABI_URL || 'https://wabi-brazil-south-b-primary-redirect.analysis.windows.net',
   qesQueryUrl: process.env.POWERBI_QES_URL || 'https://pbipbras1-brazilsouth.pbidedicated.windows.net/webapi/capacities/35002011-1757-4452-BD1D-4720F6123619/workloads/QES/QueryExecutionService/automatic/public/query'
 };
@@ -30,6 +34,179 @@ let pbiState = {
 };
 
 let activePollTimer = null;
+
+let cachedDesempenhoReportId = PBI_CONFIG.desempenhoReportId || null;
+
+async function obterReportIdDesempenho(token) {
+  if (cachedDesempenhoReportId) return cachedDesempenhoReportId;
+
+  const res = await fetch(
+    `https://api.powerbi.com/v1.0/myorg/groups/${PBI_CONFIG.desempenhoWorkspaceId}/reports`,
+    {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/json'
+      }
+    }
+  );
+
+  if (res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const rep = (data.value || []).find(r => r.datasetId === PBI_CONFIG.desempenhoDatasetId);
+    if (rep && rep.id) {
+      cachedDesempenhoReportId = rep.id;
+      return rep.id;
+    }
+  }
+  return null;
+}
+
+function extrairValorEscalarDsr(queryResponse) {
+  const dm0 = queryResponse?.results?.[0]?.result?.data?.dsr?.DS?.[0]?.PH?.[0]?.DM0;
+  if (!Array.isArray(dm0) || !dm0.length) return null;
+  const row = dm0[0];
+  const raw =
+    row.M0 !== undefined && row.M0 !== null
+      ? row.M0
+      : Array.isArray(row.C) && row.C.length > 0
+        ? row.C[0]
+        : null;
+
+  if (raw === null || raw === undefined) return null;
+  const num = Number(raw);
+  return !isNaN(num) && String(raw).trim() !== '' ? num : String(raw);
+}
+
+async function executarMedidaDesempenho(token, mwcToken, entity, property, nativeName) {
+  const payload = {
+    version: '1.0.0',
+    queries: [
+      {
+        Query: {
+          Commands: [
+            {
+              SemanticQueryDataShapeCommand: {
+                Query: {
+                  Version: 2,
+                  From: [
+                    { Name: 'g1', Entity: entity, Type: 0 },
+                    { Name: 'c', Entity: 'CALENDARIO', Type: 0 }
+                  ],
+                  Select: [
+                    {
+                      Measure: {
+                        Expression: { SourceRef: { Source: 'g1' } },
+                        Property: property
+                      },
+                      Name: `${entity}.${property}`,
+                      NativeReferenceName: nativeName
+                    }
+                  ],
+                  Where: [
+                    {
+                      Condition: {
+                        In: {
+                          Expressions: [{ Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'Mês Atual' } }],
+                          Values: [[{ Literal: { Value: "'Mês Atual'" } }]]
+                        }
+                      }
+                    }
+                  ]
+                },
+                Binding: {
+                  Primary: { Groupings: [{ Projections: [0] }] },
+                  DataReduction: { DataVolume: 3, Primary: { Top: {} } },
+                  Version: 1
+                }
+              }
+            }
+          ]
+        },
+        QueryId: crypto.randomUUID()
+      }
+    ],
+    cancelQueries: [],
+    modelId: PBI_CONFIG.desempenhoModelId,
+    userPreferredLocale: 'pt-BR',
+    allowLongRunningQueries: true
+  };
+
+  const queryUrl = mwcToken
+    ? PBI_CONFIG.qesQueryUrl
+    : `${PBI_CONFIG.wabiBaseUrl}/public/reports/querydata?synchronous=true`;
+
+  const res = await fetch(queryUrl, {
+    method: 'POST',
+    headers: {
+      'Authorization': mwcToken ? `MWCToken ${mwcToken}` : `Bearer ${token}`,
+      'Content-Type': 'application/json;charset=UTF-8',
+      'Accept': 'application/json, text/plain, */*',
+      'RequestId': crypto.randomUUID(),
+      'ActivityId': crypto.randomUUID(),
+      'X-Ms-Workload-Resource-Moniker': PBI_CONFIG.desempenhoDatasetId
+    },
+    body: JSON.stringify(payload)
+  });
+
+  if (!res.ok) return null;
+  const json = await res.json().catch(() => null);
+  return extrairValorEscalarDsr(json);
+}
+
+async function buscarMetricasDesempenhoBI(retry = true) {
+  const token = await getValidToken();
+  let mwcToken = null;
+
+  try {
+    const repId = await obterReportIdDesempenho(token);
+    if (repId) {
+      const exploreRes = await fetch(
+        `${PBI_CONFIG.wabiBaseUrl}/explore/reports/${repId}/modelsAndExploration?preferReadOnlySession=true`,
+        {
+          method: 'GET',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/json',
+            'X-PowerBI-HostEnv': 'Power BI Web App'
+          }
+        }
+      );
+
+      if (exploreRes.status === 401 && retry && pbiState.refreshToken) {
+        await refreshAccessToken();
+        return buscarMetricasDesempenhoBI(false);
+      }
+
+      if (exploreRes.ok) {
+        const exploreJson = await exploreRes.json().catch(() => ({}));
+        mwcToken = encontrarMwcToken(exploreJson);
+      }
+    }
+  } catch (err) {
+    console.warn('[POWERBI] Aviso ao obter MWCToken de ES - DESEMPENHO:', err.message);
+  }
+
+  const [recuperacoesNecessarias, churnInadimplencia, churnGeralPrimario, ultimaAtualizacaoBi] = await Promise.all([
+    executarMedidaDesempenho(token, mwcToken, 'GERAL_MEDIDAS', 'RECUPERACAO NECESSARIA GERAL', 'Geral'),
+    executarMedidaDesempenho(token, mwcToken, 'MEDIDAS_CHURN', 'CHURN_GERAL_INADIMPLENCIA', 'CHURN_GERAL_INADIMPLENCIA'),
+    executarMedidaDesempenho(token, mwcToken, 'MEDIDAS_CHURN', 'CHURN_GERAL', 'CHURN_GERAL'),
+    executarMedidaDesempenho(token, mwcToken, 'AGORA', 'ATUALIZAÇÃO', 'ATUALIZAÇÃO1')
+  ]);
+
+  let churnGeral = churnGeralPrimario;
+  if (churnGeral === null) {
+    churnGeral = await executarMedidaDesempenho(token, mwcToken, 'MEDIDAS_CHURN', 'CHURN GERAL', 'CHURN GERAL');
+  }
+
+  return {
+    churnGeral,
+    churnInadimplencia,
+    recuperacoesNecessarias,
+    ultimaAtualizacaoBi: typeof ultimaAtualizacaoBi === 'string' ? ultimaAtualizacaoBi : null,
+    atualizadoEm: new Date().toISOString()
+  };
+}
 
 function decodeJwtPayload(token) {
   try {

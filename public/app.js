@@ -453,6 +453,7 @@ async function loadHistoryAndDashboard() {
     }
     if (dashRes.ok) {
       renderDashboard(await dashRes.json());
+      loadBiDashboardMetrics();
     }
   } catch (e) {
     console.error('Erro ao carregar histórico/dashboard:', e);
@@ -803,6 +804,54 @@ function renderTable(allItems) {
         <td class="col-actions">${acoes}</td>
       </tr>`;
   }).join('');
+}
+
+function formatarPercentualBi(valor) {
+  if (valor === null || valor === undefined || isNaN(Number(valor))) return '—';
+  const num = Number(valor);
+  // Power BI retorna percentuais em decimal (ex: 0.0112 -> 1,12%)
+  const pct = Math.abs(num) <= 1 ? num * 100 : num;
+  return `${pct.toFixed(2).replace('.', ',')}%`;
+}
+
+async function loadBiDashboardMetrics() {
+  try {
+    const res = await fetch('/api/dashboard/bi-metrics');
+    if (!res.ok) return;
+    const data = await res.json();
+
+    if (!data.connected) {
+      if ($('biKpiMetaSub')) $('biKpiMetaSub').textContent = 'Conecte o Power BI no topo para visualizar';
+      return;
+    }
+
+    if ($('biKpiChurnGeral')) {
+      const el = $('biKpiChurnGeral');
+      el.textContent = formatarPercentualBi(data.churnGeral);
+      const pct = data.churnGeral !== null ? (Math.abs(data.churnGeral) <= 1 ? data.churnGeral * 100 : data.churnGeral) : null;
+      el.style.color = pct === null ? '' : pct <= 2 ? '#10B981' : '#EF4444';
+    }
+
+    if ($('biKpiChurnInadimplencia')) {
+      const el = $('biKpiChurnInadimplencia');
+      el.textContent = formatarPercentualBi(data.churnInadimplencia);
+      const pct = data.churnInadimplencia !== null ? (Math.abs(data.churnInadimplencia) <= 1 ? data.churnInadimplencia * 100 : data.churnInadimplencia) : null;
+      el.style.color = pct === null ? '' : pct <= 2 ? '#10B981' : '#EF4444';
+    }
+
+    if ($('biKpiRecuperacoesNec')) {
+      $('biKpiRecuperacoesNec').textContent =
+        data.recuperacoesNecessarias !== null && data.recuperacoesNecessarias !== undefined
+          ? Number(data.recuperacoesNecessarias).toLocaleString('pt-BR')
+          : '—';
+    }
+
+    if ($('biKpiMetaSub') && data.ultimaAtualizacaoBi) {
+      $('biKpiMetaSub').textContent = `Geral • ${data.ultimaAtualizacaoBi}`;
+    }
+  } catch (err) {
+    console.warn('Erro ao carregar métricas do Power BI:', err);
+  }
 }
 
 function formatarTempoMedio(segundos) {
