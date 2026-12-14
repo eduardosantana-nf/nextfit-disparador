@@ -1,9 +1,15 @@
+const security = require('./security');
+
 const CHATGURU = {
-  key: process.env.CHATGURU_KEY || 'CWNO35TQOMCS57GRY34RK5TR4KU4H1730V2C5MZQ6NZ4HBBX213H6I0723Q0O8HR',
+  key: process.env.CHATGURU_KEY || '',
   account_id: process.env.CHATGURU_ACCOUNT_ID || '67098a4f932e5cf93c7b4f2e',
   phone_id: process.env.CHATGURU_PHONE_ID || '6a591d4935b249fd6993d9c0',
   url: process.env.CHATGURU_URL || 'https://s22.chatguru.app/api/v1',
 };
+
+if (!CHATGURU.key) {
+  console.warn('[CHATGURU] AVISO: CHATGURU_KEY não configurada nas variáveis de ambiente.');
+}
 
 const TAG_DIALOGS = {
   inadimplente: process.env.DIALOG_TAG_INADIMPLENTE || '6b1af248d408ff8e6893cce1',
@@ -99,9 +105,16 @@ function tratarNumeroGuru(numeroBruto) {
 }
 
 async function postChatGuru(action, extras = {}) {
+  if (!CHATGURU.key) {
+    throw new Error('CHATGURU_KEY não configurada no servidor.');
+  }
 
-  console.log('[CHATGURU]', action, { phone_id: CHATGURU.phone_id, dialog_id: extras.dialog_id, chat_number: extras.chat_number });
-
+  console.log('[CHATGURU]', action, {
+    phone_id: CHATGURU.phone_id,
+    dialog_id: extras.dialog_id,
+    chat_number: security.maskPhone(extras.chat_number)
+  });
+  
   const params = new URLSearchParams({
     action,
     key: CHATGURU.key,

@@ -2,6 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 
+const security = require('./security');
+
 const DATA_DIR = path.join(__dirname, '..', 'data');
 const LOCAL_FILE = path.join(DATA_DIR, 'logs.json');
 
@@ -318,6 +320,33 @@ async function initDB() {
         created_at TIMESTAMPTZ DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_ai_audits_agent_id ON ai_agent_audits (agent_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS user_sessions (
+        token_hash VARCHAR(64) PRIMARY KEY,
+        user_email TEXT NOT NULL,
+        ip_address VARCHAR(80),
+        user_agent TEXT,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions (expires_at);
+
+      CREATE TABLE IF NOT EXISTS lgpd_optouts (
+        telefone VARCHAR(30) PRIMARY KEY,
+        id_cadastro VARCHAR(40),
+        motivo TEXT,
+        registrado_por VARCHAR(120),
+        criado_em TIMESTAMPTZ DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS security_audit_logs (
+        id SERIAL PRIMARY KEY,
+        operador VARCHAR(120),
+        ip VARCHAR(80),
+        acao VARCHAR(60) NOT NULL,
+        detalhes TEXT,
+        criado_em TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_criado ON security_audit_logs (criado_em DESC);
     `);
     console.log('[DB] Conectado ao PostgreSQL (schema atualizado).');
   } else {
@@ -831,6 +860,8 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
 const AUTH_FILE = path.join(DATA_DIR, 'auth.json');
 
 async function saveAuthSession(session) {
+  const encAccess = security.encryptSecret(session.accessToken);
+  const encRefresh = security.encryptSecret(session.refreshToken);
   if (pool) {
     await pool.query(
       `INSERT INTO auth_session (id, access_token, refresh_token, expires_at, user_email, updated_at)
@@ -841,11 +872,11 @@ async function saveAuthSession(session) {
          expires_at = EXCLUDED.expires_at,
          user_email = EXCLUDED.user_email,
          updated_at = NOW()`,
-      [session.accessToken, session.refreshToken, session.expiresAt || 0, session.userEmail || null]
+      [encAccess, encRefresh, session.expiresAt || 0, session.userEmail || null]
     );
     return;
   }
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(session, null, 2), 'utf8');
+  fs.writeFileSync(AUTH_FILE, JSON.stringify({ ...session, accessToken: encAccess, refreshToken: encRefresh }, null, 2), 'utf8');
 }
 
 async function loadAuthSession() {
@@ -854,14 +885,20 @@ async function loadAuthSession() {
     const row = res.rows[0];
     if (!row || !row.access_token) return null;
     return {
-      accessToken: row.access_token,
-      refreshToken: row.refresh_token,
+      accessToken: security.decryptSecret(row.access_token),
+      refreshToken: security.decryptSecret(row.refresh_token),
       expiresAt: Number(row.expires_at || 0),
       userEmail: row.user_email
     };
   }
   try {
-    return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+    if (!raw || !raw.accessToken) return null;
+    return {
+      ...raw,
+      accessToken: security.decryptSecret(raw.accessToken),
+      refreshToken: security.decryptSecret(raw.refreshToken)
+    };
   } catch {
     return null;
   }
@@ -876,6 +913,8 @@ async function clearAuthSession() {
 }
 
 async function saveNamedAuthSession(sessionId, session) {
+  const encAccess = security.encryptSecret(session.accessToken);
+  const encRefresh = security.encryptSecret(session.refreshToken);
   if (pool) {
     await pool.query(
       `INSERT INTO auth_sessions (id, access_token, refresh_token, expires_at, user_email, updated_at)
@@ -886,11 +925,15 @@ async function saveNamedAuthSession(sessionId, session) {
          expires_at = EXCLUDED.expires_at,
          user_email = EXCLUDED.user_email,
          updated_at = NOW()`,
-      [sessionId, session.accessToken, session.refreshToken, session.expiresAt || 0, session.userEmail || null]
+      [sessionId, encAccess, encRefresh, session.expiresAt || 0, session.userEmail || null]
     );
     return;
   }
-  fs.writeFileSync(path.join(DATA_DIR, `${sessionId}.json`), JSON.stringify(session, null, 2), 'utf8');
+  fs.writeFileSync(
+    path.join(DATA_DIR, `${sessionId}.json`),
+    JSON.stringify({ ...session, accessToken: encAccess, refreshToken: encRefresh }, null, 2),
+    'utf8'
+  );
 }
 
 async function getNamedAuthSession(sessionId) {
@@ -899,14 +942,20 @@ async function getNamedAuthSession(sessionId) {
     if (!res.rows.length) return null;
     const r = res.rows[0];
     return {
-      accessToken: r.access_token,
-      refreshToken: r.refresh_token,
+      accessToken: security.decryptSecret(r.access_token),
+      refreshToken: security.decryptSecret(r.refresh_token),
       expiresAt: Number(r.expires_at || 0),
       userEmail: r.user_email
     };
   }
   try {
-    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, `${sessionId}.json`), 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, `${sessionId}.json`), 'utf8'));
+    if (!raw) return null;
+    return {
+      ...raw,
+      accessToken: security.decryptSecret(raw.accessToken),
+      refreshToken: security.decryptSecret(raw.refreshToken)
+    };
   } catch {
     return null;
   }
@@ -1028,6 +1077,229 @@ async function getAiAuditsByAgent(agentId = null, limit = 40) {
   }
 }
 
+const localUserSessions = new Map();
+
+async function createUserSession({ rawToken, userEmail, ipAddress, userAgent, ttlMs }) {
+  const tokenHash = security.hashToken(rawToken);
+  const expiresAt = new Date(Date.now() + ttlMs);
+  if (pool) {
+    await pool.query(
+      `INSERT INTO user_sessions (token_hash, user_email, ip_address, user_agent, expires_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [tokenHash, userEmail, ipAddress || '', String(userAgent || '').slice(0, 250), expiresAt]
+    );
+    return;
+  }
+  localUserSessions.set(tokenHash, { userEmail, ipAddress, expiresAt: expiresAt.getTime() });
+}
+
+async function validateUserSession(rawToken) {
+  if (!rawToken) return null;
+  const tokenHash = security.hashToken(rawToken);
+  if (pool) {
+    const res = await pool.query(
+      `SELECT user_email, ip_address, expires_at
+       FROM user_sessions
+       WHERE token_hash = $1 AND expires_at > NOW()`,
+      [tokenHash]
+    );
+    return res.rows[0] || null;
+  }
+  const item = localUserSessions.get(tokenHash);
+  if (!item || Date.now() > item.expiresAt) {
+    localUserSessions.delete(tokenHash);
+    return null;
+  }
+  return { user_email: item.userEmail, ip_address: item.ipAddress };
+}
+
+async function deleteUserSession(rawToken) {
+  if (!rawToken) return;
+  const tokenHash = security.hashToken(rawToken);
+  if (pool) {
+    await pool.query(`DELETE FROM user_sessions WHERE token_hash = $1`, [tokenHash]);
+    return;
+  }
+  localUserSessions.delete(tokenHash);
+}
+
+async function recordAuditLog({ operador, ip, acao, detalhes }) {
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO security_audit_logs (operador, ip, acao, detalhes)
+     VALUES ($1, $2, $3, $4)`,
+    [operador || 'sistema', ip || '', acao, String(detalhes || '').slice(0, 600)]
+  ).catch(() => {});
+}
+
+async function getRecentAuditLogs(limit = 50) {
+  if (!pool) return [];
+  const res = await pool.query(
+    `SELECT id, operador, ip, acao, detalhes, criado_em
+     FROM security_audit_logs
+     ORDER BY criado_em DESC
+     LIMIT $1`,
+    [limit]
+  );
+  return res.rows;
+}
+
+async function isPhoneOptedOut(telefone) {
+  if (!telefone || !pool) return false;
+  const res = await pool.query(`SELECT 1 FROM lgpd_optouts WHERE telefone = $1 LIMIT 1`, [String(telefone)]);
+  return res.rows.length > 0;
+}
+
+async function getOptedOutPhonesSet(telefones) {
+  if (!telefones || !telefones.length || !pool) return new Set();
+  const res = await pool.query(
+    `SELECT telefone FROM lgpd_optouts WHERE telefone = ANY($1::varchar[])`,
+    [telefones]
+  );
+  return new Set(res.rows.map(r => r.telefone));
+}
+
+async function addLgpdOptOut({ telefone, idCadastro, motivo, operador }) {
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO lgpd_optouts (telefone, id_cadastro, motivo, registrado_por, criado_em)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (telefone) DO UPDATE SET
+       motivo = EXCLUDED.motivo,
+       registrado_por = EXCLUDED.registrado_por,
+       criado_em = NOW()`,
+    [telefone, idCadastro || null, motivo || 'Solicitação do titular (LGPD Art. 18)', operador || 'operador']
+  );
+}
+
+async function removeLgpdOptOut(telefone) {
+  if (!pool) return;
+  await pool.query(`DELETE FROM lgpd_optouts WHERE telefone = $1`, [telefone]);
+}
+
+async function listLgpdOptouts() {
+  if (!pool) return [];
+  const res = await pool.query(
+    `SELECT telefone, id_cadastro, motivo, registrado_por, criado_em
+     FROM lgpd_optouts
+     ORDER BY criado_em DESC
+     LIMIT 200`
+  );
+  return res.rows;
+}
+
+// Direito ao Esquecimento / Anonimização (LGPD Art. 18, IV / GDPR Art. 17)
+async function anonymizeDataSubject({ telefone, idCadastro, operador }) {
+  if (!pool) return { updatedRows: 0 };
+  const conditions = [];
+  const params = [];
+
+  if (telefone) {
+    params.push(telefone);
+    conditions.push(`telefone = $${params.length}`);
+  }
+  if (idCadastro) {
+    params.push(String(idCadastro));
+    conditions.push(`id_cadastro = $${params.length}`);
+  }
+  if (!conditions.length) throw new Error('Informe o telefone ou ID do cadastro para anonimizar.');
+
+  const whereClause = conditions.join(' OR ');
+
+  const phonesRes = await pool.query(
+    `SELECT DISTINCT telefone, id_cadastro FROM dispatch_logs WHERE (${whereClause}) AND telefone NOT LIKE 'ANON_%'`,
+    params
+  );
+
+  for (const row of phonesRes.rows) {
+    if (row.telefone && /^\d+$/.test(row.telefone)) {
+      await addLgpdOptOut({
+        telefone: row.telefone,
+        idCadastro: row.id_cadastro,
+        motivo: 'Anonimização / Direito ao Esquecimento (LGPD Art. 18)',
+        operador
+      });
+    }
+  }
+
+  const updateRes = await pool.query(
+    `UPDATE dispatch_logs
+     SET nome = '[ANONIMIZADO LGPD]',
+         nome_fantasia = '[ANONIMIZADO LGPD]',
+         telefone = 'ANON_' || LEFT(MD5(telefone), 10),
+         link_pagamento = NULL,
+         erro = CASE WHEN erro IS NOT NULL THEN '[REMOVIDO LGPD]' ELSE NULL END
+     WHERE (${whereClause})`,
+    params
+  );
+
+  return { updatedRows: updateRes.rowCount || 0 };
+}
+
+// Relatório de Acesso do Titular (DSAR — LGPD Art. 18, II / GDPR Art. 15)
+async function exportDataSubjectReport({ telefone, idCadastro }) {
+  if (!pool) return { registros: [], optOut: null };
+  const conditions = [];
+  const params = [];
+
+  if (telefone) {
+    params.push(telefone);
+    conditions.push(`telefone = $${params.length}`);
+  }
+  if (idCadastro) {
+    params.push(String(idCadastro));
+    conditions.push(`id_cadastro = $${params.length}`);
+  }
+  if (!conditions.length) throw new Error('Informe telefone ou ID do cadastro.');
+
+  const logsRes = await pool.query(
+    `SELECT id, telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, dialog_id, status, pago, recuperado, data_pagamento, enviado_em
+     FROM dispatch_logs
+     WHERE ${conditions.join(' OR ')}
+     ORDER BY enviado_em DESC`,
+    params
+  );
+
+  const optRes = telefone
+    ? await pool.query(`SELECT * FROM lgpd_optouts WHERE telefone = $1`, [telefone])
+    : { rows: [] };
+
+  return {
+    geradoEm: new Date().toISOString(),
+    controlador: 'Next Fit — Operação de Retenção e Cobrança',
+    baseLegal: 'Execução de Contrato e Proteção ao Crédito (LGPD Art. 7º, V e X / GDPR Art. 6(1)(b))',
+    prazoRetencao: '180 dias para dados pessoais identificáveis (anonimização automática após o prazo)',
+    optOutAtivo: optRes.rows[0] || null,
+    totalRegistros: logsRes.rows.length,
+    registros: logsRes.rows
+  };
+}
+
+// Política de Retenção e Expurgo Automático (LGPD Art. 15 e 16 / GDPR Art. 5(1)(e))
+async function runDataRetentionCleanup(retentionDays = 180) {
+  if (!pool) return { anonymizedLogs: 0 };
+
+  await pool.query(`DELETE FROM user_sessions WHERE expires_at <= NOW()`).catch(() => {});
+  await pool.query(`DELETE FROM security_audit_logs WHERE criado_em < NOW() - INTERVAL '365 days'`).catch(() => {});
+
+  const res = await pool.query(
+    `UPDATE dispatch_logs
+     SET nome = '[EXPURGADO RETENCAO 180D]',
+         nome_fantasia = '[EXPURGADO RETENCAO 180D]',
+         telefone = 'RET_' || LEFT(MD5(telefone), 10),
+         link_pagamento = NULL
+     WHERE enviado_em < NOW() - ($1::int * INTERVAL '1 day')
+       AND nome NOT LIKE '[%'`,
+    [retentionDays]
+  );
+
+  const count = res.rowCount || 0;
+  if (count > 0) {
+    console.log(`[LGPD-RETENTION] ${count} registros antigos (> ${retentionDays} dias) anonimizados automaticamente.`);
+  }
+  return { anonymizedLogs: count };
+}
+
 module.exports = {
   initDB,
   findLastSentByPhone,
@@ -1054,5 +1326,18 @@ module.exports = {
   getLatestAiKnowledgeBase,
   saveAiAgentAudit,
   getLatestAiAgentAudit,
-  getAiAuditsByAgent
+  getAiAuditsByAgent,
+  createUserSession,
+  validateUserSession,
+  deleteUserSession,
+  recordAuditLog,
+  getRecentAuditLogs,
+  isPhoneOptedOut,
+  getOptedOutPhonesSet,
+  addLgpdOptOut,
+  removeLgpdOptOut,
+  listLgpdOptouts,
+  anonymizeDataSubject,
+  exportDataSubjectReport,
+  runDataRetentionCleanup
 };

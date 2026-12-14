@@ -1,6 +1,7 @@
 const db = require('./database');
 const cgWeb = require('./chatguru-web');
 const queue = require('./queue');
+const security = require('./security');
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const GEMINI_KEY_STORE = 'gemini_api_config';
@@ -140,15 +141,21 @@ async function coletarConversasComAudios(agentId, maxChats = 15, maxAudiosTotais
     }
 
     const tags = Array.isArray(c.tags) ? c.tags.map(t => t.text).filter(Boolean) : [];
+    const transcricaoAnonimizada = security.pseudonymizeForAI(
+      linhas.join('\n'),
+      c.name || '',
+      c.wa_chat_id || ''
+    );
+
     conversas.push({
       chatId: c.id,
-      clienteNome: c.name || c.wa_chat_id || 'Cliente',
-      telefone: c.wa_chat_id || '',
+      clienteNome: `Cliente #${i + 1}`,
+      telefone: '',
       status: chatStatus || c.status || 'ABERTO',
       arquivado: Boolean(c.archived),
       tags,
-      transcricao: linhas.join('\n'),
-      audioParts
+      transcricao: transcricaoAnonimizada,
+      audioParts: audioParts.map(a => ({ ...a, chatName: `Cliente #${i + 1}` }))
     });
   }
 

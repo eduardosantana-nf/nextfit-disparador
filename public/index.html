@@ -109,6 +109,10 @@
             <span class="dot"></span>
             <span id="authLabel">Conectado</span>
           </div>
+          <button type="button" id="btnLgpdCenter" class="auth-pill" title="Central de Privacidade, LGPD e Auditoria">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#34D399" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+            <span>LGPD</span>
+          </button>
           <button type="button" id="btnLogout" class="btn-ghost">Sair</button>
         </div>
       </div>
@@ -695,6 +699,46 @@
       </form>
     </div>
   </div>
+
+  <div id="lgpdModal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card" style="max-width:760px; max-height:88vh; overflow-y:auto;">
+    <div class="modal-header">
+      <div>
+        <h3 style="font-size:16px;">Governança de Dados, Segurança &amp; LGPD</h3>
+        <div class="sub">Retenção automática de 180 dias • Pseudonimização em IA • Criptografia AES-256-GCM</div>
+      </div>
+      <button type="button" id="btnCloseLgpdModal" class="close-modal">&times;</button>
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px;">
+      <div class="coach-block">
+        <h4>Direito de Acesso &amp; Esquecimento (Art. 18 LGPD)</h4>
+        <div class="sub" style="margin-bottom:8px;">Consulte todos os registros de um titular ou execute a anonimização definitiva.</div>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input type="text" id="lgpdSubjectInput" class="toolbar-input" style="flex:1; min-width:0;" placeholder="Telefone ou ID Cadastro..." />
+          <button type="button" id="btnLgpdDsar" class="btn-secondary">Relatório</button>
+          <button type="button" id="btnLgpdAnonymize" class="btn-danger">Anonimizar</button>
+        </div>
+        <pre id="lgpdDsarResult" class="mono hidden" style="background:#09090B; border:1px solid var(--border); padding:8px; border-radius:6px; font-size:11px; max-height:150px; overflow:auto; white-space:pre-wrap;"></pre>
+      </div>
+
+      <div class="coach-block">
+        <h4>Lista de Bloqueio / Opt-out (Art. 18, § 2º)</h4>
+        <div class="sub" style="margin-bottom:8px;">Números bloqueados nunca recebem disparos pelo sistema.</div>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input type="text" id="lgpdOptoutPhone" class="toolbar-input" style="flex:1; min-width:0;" placeholder="DDD + Número" />
+          <button type="button" id="btnLgpdAddOptout" class="btn-primary" style="width:auto; padding:7px 12px;">Bloquear</button>
+        </div>
+        <div id="lgpdOptoutsList" style="max-height:140px; overflow-y:auto; display:flex; flex-direction:column; gap:5px;"></div>
+      </div>
+    </div>
+
+    <div class="coach-block" style="margin-top:14px;">
+      <h4>Trilha de Auditoria de Segurança (Art. 37 LGPD)</h4>
+      <div id="lgpdAuditList" style="max-height:200px; overflow-y:auto; display:flex; flex-direction:column; gap:5px; margin-top:6px;"></div>
+    </div>
+  </div>
+</div>
 
   <!-- Container de Notificações Toast -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>

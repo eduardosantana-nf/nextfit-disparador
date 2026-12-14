@@ -13,54 +13,144 @@ const queue = require('./services/queue');
 
 const powerbi = require('./services/powerbi');
 
-const app = express();
-const upload = multer({ storage: multer.memoryStorage() });
 const PORT = process.env.PORT || 3000;
 
 const chatguru = require('./services/chatguru');
 
-app.use(express.json());
+const security = require('./services/security');
+
+const app = express();
+app.set('trust proxy', 1);
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 } // Limite de 10 MB por planilha
+});
+
+const loginLimiter = security.createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 6,
+  message: 'Muitas tentativas de login. Aguarde 15 minutos.'
+});
+
+const apiLimiter = security.createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 150,
+  message: 'Limite de requisições por minuto atingido.'
+});
+
+app.use(security.securityHeadersMiddleware);
+app.use('/api/', apiLimiter);
+app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const AGENTES = [
   { id: '69cc0f0d439b8ef0ecf9125c', nome: 'Cecilia Rufino', email: 'cecilia.rufino@nextfit.com.br' }
 ];
 
-function requireAuth(req, res, next) {
-  if (!nextfit.getAuthStatus().connected) {
-    return res.status(401).json({ error: 'Faça login com sua conta Next Fit (e-mail, senha e 2FA) primeiro.' });
+async function requireAuth(req, res, next) {
+  try {
+    const cookies = security.parseCookies(req);
+    const rawToken = cookies[security.SESSION_COOKIE_NAME];
+    const userSession = await db.validateUserSession(rawToken);
+
+    if (!userSession || !nextfit.getAuthStatus().connected) {
+      return res.status(401).json({ error: 'Sessão expirada ou não autenticada. Faça login novamente.' });
+    }
+
+    req.operator = {
+      email: userSession.user_email,
+      ip: security.getClientIp(req),
+      rawToken
+    };
+    next();
+  } catch {
+    return res.status(401).json({ error: 'Falha na validação da sessão.' });
   }
-  next();
 }
 
 app.get('/api/config', async (req, res) => {
   await nextfit.ensureFreshSession();
+  const cookies = security.parseCookies(req);
+  const rawToken = cookies[security.SESSION_COOKIE_NAME];
+  const userSession = await db.validateUserSession(rawToken);
+  const connected = Boolean(userSession && nextfit.getAuthStatus().connected);
+
+  if (!connected) {
+    return res.json({
+      agentes: [],
+      dialogos: [],
+      auth: { connected: false }
+    });
+  }
+
   res.json({
     agentes: AGENTES,
     dialogos: chatguru.DIALOG_CATALOG,
-    auth: nextfit.getAuthStatus()
+    auth: {
+      connected: true,
+      userEmail: userSession.user_email
+    }
   });
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginLimiter, async (req, res) => {
+  const ip = security.getClientIp(req);
   try {
     const status = await nextfit.loginNextFit(req.body);
-    res.json({ ok: true, auth: status });
+    const rawToken = security.generateSessionToken();
+
+    await db.createUserSession({
+      rawToken,
+      userEmail: status.userEmail,
+      ipAddress: ip,
+      userAgent: req.headers['user-agent'],
+      ttlMs: security.SESSION_TTL_MS
+    });
+
+    security.setSessionCookie(res, rawToken);
+    await db.recordAuditLog({
+      operador: status.userEmail,
+      ip,
+      acao: 'LOGIN_SUCESSO',
+      detalhes: 'Login autenticado com 2FA no painel.'
+    });
+
+    res.json({ ok: true, auth: { connected: true, userEmail: status.userEmail } });
   } catch (err) {
+    await db.recordAuditLog({
+      operador: String(req.body?.username || 'desconhecido'),
+      ip,
+      acao: 'LOGIN_FALHA',
+      detalhes: err.message
+    });
     res.status(401).json({ ok: false, error: err.message });
   }
 });
 
 app.post('/api/auth/logout', async (req, res) => {
-  await nextfit.logoutNextFit();
+  const cookies = security.parseCookies(req);
+  const rawToken = cookies[security.SESSION_COOKIE_NAME];
+  const userSession = await db.validateUserSession(rawToken);
+  await db.deleteUserSession(rawToken);
+  security.clearSessionCookie(res);
+
+  if (userSession) {
+    await db.recordAuditLog({
+      operador: userSession.user_email,
+      ip: security.getClientIp(req),
+      acao: 'LOGOUT',
+      detalhes: 'Sessão encerrada pelo operador.'
+    });
+  }
   res.json({ ok: true });
 });
 
-app.get('/api/powerbi/status', (req, res) => {
+app.get('/api/powerbi/status', requireAuth,(req, res) => {
   res.json(powerbi.getAuthStatus());
 });
 
-app.post('/api/powerbi/device-login', async (req, res) => {
+app.post('/api/powerbi/device-login', requireAuth, async (req, res) => {
   try {
     const info = await powerbi.iniciarDeviceLogin();
     res.json({ ok: true, ...info });
@@ -69,12 +159,12 @@ app.post('/api/powerbi/device-login', async (req, res) => {
   }
 });
 
-app.post('/api/powerbi/logout', async (req, res) => {
+app.post('/api/powerbi/logout', requireAuth, async (req, res) => {
   await powerbi.logoutPowerBi();
   res.json({ ok: true });
 });
 
-app.post('/api/powerbi/sync', async (req, res) => {
+app.post('/api/powerbi/sync', requireAuth, async (req, res) => {
   try {
     await nextfit.ensureFreshSession();
     if (!nextfit.getAuthStatus().connected) {
@@ -492,9 +582,19 @@ app.get('/api/cohort/:batchId', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/api/queue/approve/:sheetId', requireAuth, (req, res) => {
-  try { queue.approveSheet(req.params.sheetId); res.json({ ok: true }); }
-  catch (err) { res.status(400).json({ error: err.message }); }
+app.post('/api/queue/approve/:sheetId', requireAuth, async (req, res) => {
+  try {
+    await queue.approveSheet(req.params.sheetId);
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'LOTE_APROVADO',
+      detalhes: `Lote ${req.params.sheetId} aprovado para disparo.`
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 app.post('/api/queue/discard/:sheetId', requireAuth, (req, res) => {
@@ -640,7 +740,112 @@ app.post('/api/ai-coach/audit', requireAuth, async (req, res) => {
   }
 });
 
-app.get('/api/events', (req, res) => {
+app.get('/api/lgpd/overview', requireAuth, async (req, res) => {
+  try {
+    const [optouts, auditLogs] = await Promise.all([
+      db.listLgpdOptouts(),
+      db.getRecentAuditLogs(40)
+    ]);
+    res.json({
+      retentionDays: 180,
+      optouts,
+      auditLogs
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/lgpd/dsar', requireAuth, async (req, res) => {
+  try {
+    const raw = String(req.query.q || '').trim();
+    if (!raw) return res.status(400).json({ error: 'Informe o telefone ou ID do cadastro.' });
+    const digits = raw.replace(/\D/g, '');
+    const telefone = digits.length >= 10 ? chatguru.tratarNumeroGuru(digits) : null;
+    const idCadastro = digits.length > 0 && digits.length <= 8 ? digits : null;
+
+    const report = await db.exportDataSubjectReport({ telefone, idCadastro });
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'LGPD_DSAR_CONSULTA',
+      detalhes: `Consulta de dados do titular (${raw})`
+    });
+    res.json(report);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/lgpd/anonymize', requireAuth, async (req, res) => {
+  try {
+    const raw = String(req.body.identificador || '').trim();
+    if (!raw) return res.status(400).json({ error: 'Informe o telefone ou ID do cadastro.' });
+    const digits = raw.replace(/\D/g, '');
+    const telefone = digits.length >= 10 ? chatguru.tratarNumeroGuru(digits) : null;
+    const idCadastro = digits.length > 0 && digits.length <= 8 ? digits : null;
+
+    const result = await db.anonymizeDataSubject({
+      telefone,
+      idCadastro,
+      operador: req.operator.email
+    });
+
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'LGPD_ANONIMIZACAO',
+      detalhes: `Anonimizados ${result.updatedRows} registros para identificador "${raw}".`
+    });
+
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/lgpd/optouts', requireAuth, async (req, res) => {
+  try {
+    const tel = chatguru.tratarNumeroGuru(req.body.telefone);
+    if (!tel) return res.status(400).json({ error: 'Telefone inválido.' });
+
+    await db.addLgpdOptOut({
+      telefone: tel,
+      idCadastro: req.body.idCadastro || null,
+      motivo: req.body.motivo || 'Solicitação de bloqueio (Opt-out LGPD)',
+      operador: req.operator.email
+    });
+
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'LGPD_OPTOUT_ADD',
+      detalhes: `Bloqueado telefone ${security.maskPhone(tel)}`
+    });
+
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/lgpd/optouts/:telefone', requireAuth, async (req, res) => {
+  try {
+    const tel = String(req.params.telefone || '').trim();
+    await db.removeLgpdOptOut(tel);
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'LGPD_OPTOUT_REMOVE',
+      detalhes: `Removido telefone ${security.maskPhone(tel)} da lista de bloqueio`
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/events', requireAuth, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -658,5 +863,7 @@ db.initDB().then(async () => {
   await nextfit.initAuth();
   await powerbi.initAuth();
   await cgWeb.initAuth();
+  await db.runDataRetentionCleanup(180);
+  setInterval(() => db.runDataRetentionCleanup(180), 24 * 60 * 60 * 1000).unref();
   app.listen(PORT, () => console.log(`Servidor Next Fit Disparador rodando na porta ${PORT}`));
 });

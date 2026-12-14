@@ -808,6 +808,91 @@ function render() {
   if (currentSection === 'operacao') renderTable(all);
 }
 
+async function loadLgpdCenter() {
+  const res = await fetch('/api/lgpd/overview');
+  if (!res.ok) return;
+  const data = await res.json();
+
+  $('lgpdOptoutsList').innerHTML = (data.optouts || []).length
+    ? data.optouts.map(o => `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:#09090B; padding:5px 8px; border-radius:6px; font-size:11.5px;">
+          <span class="mono">${escapeHtml(o.telefone)}</span>
+          <button type="button" class="btn-ghost" style="padding:2px 6px; color:#FDA4AF;" onclick="removeLgpdOptout('${escapeHtml(o.telefone)}')">Remover</button>
+        </div>`).join('')
+    : '<div class="sub">Nenhum telefone na lista de bloqueio.</div>';
+
+  $('lgpdAuditList').innerHTML = (data.auditLogs || []).length
+    ? data.auditLogs.map(a => `
+        <div style="display:flex; justify-content:space-between; gap:8px; background:#09090B; padding:6px 8px; border-radius:6px; font-size:11.5px;">
+          <div><strong>${escapeHtml(a.acao)}</strong> • <span class="sub">${escapeHtml(a.detalhes)}</span></div>
+          <div class="mono sub" style="white-space:nowrap;">${escapeHtml(a.operador)} • ${formatarDataHoraBR(a.criado_em)}</div>
+        </div>`).join('')
+    : '<div class="sub">Nenhum evento auditado ainda.</div>';
+}
+
+window.removeLgpdOptout = async tel => {
+  const res = await fetch(`/api/lgpd/optouts/${encodeURIComponent(tel)}`, { method: 'DELETE' });
+  if (res.ok) {
+    showToast('Telefone removido da lista de bloqueio.', 'info');
+    loadLgpdCenter();
+  }
+};
+
+$('btnLgpdCenter').addEventListener('click', () => {
+  $('lgpdModal').classList.remove('hidden');
+  loadLgpdCenter();
+});
+$('btnCloseLgpdModal').addEventListener('click', () => $('lgpdModal').classList.add('hidden'));
+
+$('btnLgpdDsar').addEventListener('click', async () => {
+  const q = $('lgpdSubjectInput').value.trim();
+  if (!q) return showToast('Informe o telefone ou ID do cadastro.', 'warning');
+  const res = await fetch(`/api/lgpd/dsar?q=${encodeURIComponent(q)}`);
+  const data = await res.json();
+  if (!res.ok) return showToast(data.error || 'Erro ao gerar relatório.', 'error');
+  const box = $('lgpdDsarResult');
+  box.textContent = JSON.stringify(data, null, 2);
+  box.classList.remove('hidden');
+});
+
+$('btnLgpdAnonymize').addEventListener('click', async () => {
+  const identificador = $('lgpdSubjectInput').value.trim();
+  if (!identificador) return showToast('Informe o telefone ou ID do cadastro.', 'warning');
+  const ok = await showConfirmModal({
+    title: 'Anonimizar Titular (Direito ao Esquecimento)',
+    message: `Esta ação apagará permanentemente o nome, telefone e link PIX de "${identificador}" e bloqueará futuros disparos. Confirmar?`,
+    confirmText: 'Anonimizar Definitivamente',
+    danger: true
+  });
+  if (!ok) return;
+
+  const res = await fetch('/api/lgpd/anonymize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ identificador })
+  });
+  const data = await res.json();
+  if (!res.ok) return showToast(data.error || 'Erro ao anonimizar.', 'error');
+  showToast(`Anonimização concluída: ${data.updatedRows} registros higienizados.`, 'success');
+  loadLgpdCenter();
+  loadHistoryAndDashboard();
+});
+
+$('btnLgpdAddOptout').addEventListener('click', async () => {
+  const telefone = $('lgpdOptoutPhone').value.trim();
+  if (!telefone) return showToast('Informe o telefone para bloquear.', 'warning');
+  const res = await fetch('/api/lgpd/optouts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ telefone })
+  });
+  const data = await res.json();
+  if (!res.ok) return showToast(data.error || 'Erro ao bloquear.', 'error');
+  $('lgpdOptoutPhone').value = '';
+  showToast('Telefone incluído na lista de bloqueio LGPD.', 'success');
+  loadLgpdCenter();
+});
+
 function formatarMensagemPreview(dialogId, item) {
   const customMap = getCustomPreviewTemplates();
   const dlg = dialogCatalog.find(d => d.id === dialogId) || dialogCatalog[0];
@@ -2107,7 +2192,7 @@ $('btnRunAudit').addEventListener('click', async () => {
 // Fecha modais ao pressionar ESC ou clicar fora do cartão
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    ['confirmModal', 'editTemplateModal', 'cgLoginModal', 'addAgentModal'].forEach(id => {
+    ['confirmModal', 'editTemplateModal', 'cgLoginModal', 'addAgentModal', 'lgpdModal'].forEach(id => {
       const el = $(id);
       if (el && !el.classList.contains('hidden')) {
         el.querySelector('.close-modal')?.click();

@@ -233,10 +233,27 @@ async function prepareSheet(sheet) {
         throw new Error(`Telefone inválido ou ausente no cadastro ${item.idCadastro}: "${item.telefoneRaw || ''}"`);
       }
 
-      
-      if (!item.idCadastro) throw new Error('Idcadastro não encontrado na linha');
+      // 1. Barreira LGPD: bloqueia antes mesmo de consultar faturas ou duplicidade
+      const optedOut = await db.isPhoneOptedOut(item.telefone);
+      if (optedOut) {
+        item.status = 'erro';
+        item.erro = 'Bloqueado pela lista de Opt-out / Oposição LGPD (Art. 18)';
+        await db.saveLog({
+          telefone: item.telefone,
+          nome: '[OPT-OUT LGPD]',
+          nome_fantasia: '',
+          id_cadastro: item.idCadastro,
+          valor: item.valor,
+          status: 'erro',
+          erro: item.erro,
+          operador: item.options.operador
+        });
+        sheet.preparedCount++;
+        broadcast();
+        continue;
+      }
 
-      // Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)
+      // 2. Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)
       const existing = await db.findLastSentByPhone(item.telefone, item.dialogId, item.idCadastro);
       if (existing) {
         item.status = 'duplicado';
@@ -246,21 +263,6 @@ async function prepareSheet(sheet) {
           ? `https://s22.chatguru.app/chats#${existing.chat_id}`
           : 'https://s22.chatguru.app/chats';
         item.erro = `Template "${item.dialogLabel}" já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
-
-        await db.saveLog({
-          telefone: item.telefone,
-          nome: item.nome,
-          nome_fantasia: item.nomeFantasia,
-          id_cadastro: item.idCadastro,
-          valor: item.valor,
-          dialog_id: item.dialogId,
-          chat_id: item.chatId,
-          status: 'duplicado',
-          erro: item.erro,
-          operador: item.options.operador,
-          batch_id: item.sheetId,
-          batch_nome: item.sheetName
-        });
 
         sheet.preparedCount++;
         broadcast();
@@ -375,6 +377,10 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
 
     if (!item.valorMulta) {
       item.valorMulta = await nextfit.obterValorMulta(item.idCadastro);
+    }
+
+    if (await db.isPhoneOptedOut(item.telefone)) {
+      throw new Error('Disparo bloqueado: titular registrado na lista de Opt-out LGPD.');
     }
 
     const result = await chatguru.dispararContato({
