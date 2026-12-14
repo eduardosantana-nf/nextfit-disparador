@@ -110,10 +110,9 @@ async function getCohortStats(month = null) {
     WITH faturas_unicas AS (
       SELECT
         COALESCE(
-          NULLIF(fatura_id, ''),
-          NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
-          telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
-        ) AS chave_fatura,
+          NULLIF(id_cadastro, ''),
+          telefone
+        ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura,
         BOOL_OR(COALESCE(recuperado, FALSE)) AS fatura_recuperada,
         MAX(valor_recuperado) FILTER (WHERE recuperado = TRUE) AS valor_recuperado_fatura
       FROM dispatch_logs
@@ -740,10 +739,9 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
         SELECT
           *,
           COALESCE(
-            NULLIF(fatura_id, ''),
-            NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
-            telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
-          ) AS chave_fatura
+            NULLIF(id_cadastro, ''),
+            telefone
+          ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura
         FROM dispatch_logs
         WHERE ${dateFilter} ${batchCondition} ${monthCondition}
       ),
@@ -842,10 +840,9 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
         SELECT
           *,
           COALESCE(
-            NULLIF(fatura_id, ''),
-            NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
-            telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
-          ) AS chave_fatura
+            NULLIF(id_cadastro, ''),
+            telefone
+          ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura
         FROM dispatch_logs
         WHERE ${dateFilter} ${batchCondition} ${monthCondition}
       ),

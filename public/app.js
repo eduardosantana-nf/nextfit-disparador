@@ -815,20 +815,18 @@ function agruparClientesCobrados(items) {
       ? new Date(item.ultimoEnvio).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7)
       : 'atual';
     const idNorm = item.idCadastro && item.idCadastro !== '-' ? String(item.idCadastro).trim() : '';
-    const chaveFatura = item.faturaId
-      ? `fat_${String(item.faturaId).trim()}`
-      : idNorm
-        ? `cli_${idNorm}_${mesRef}`
-        : `tel_${item.telefone}_${mesRef}`;
+    const chaveClienteMes = idNorm
+      ? `cli_${idNorm}_${mesRef}`
+      : `tel_${item.telefone}_${mesRef}`;
 
-    const existente = map.get(chaveFatura);
+    const existente = map.get(chaveClienteMes);
     if (!existente) {
-      map.set(chaveFatura, { ...item, disparosCount: 1 });
+      map.set(chaveClienteMes, { ...item, disparosCount: 1 });
     } else {
       const dataAtual = new Date(item.ultimoEnvio || 0).getTime();
       const dataExistente = new Date(existente.ultimoEnvio || 0).getTime();
       const maisRecente = dataAtual >= dataExistente ? item : existente;
-      map.set(chaveFatura, {
+      map.set(chaveClienteMes, {
         ...maisRecente,
         faturaId: maisRecente.faturaId || existente.faturaId || item.faturaId || null,
         pago: Boolean(existente.pago || item.pago),
