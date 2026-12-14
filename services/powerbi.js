@@ -37,48 +37,84 @@ let activePollTimer = null;
 
 let cachedDesempenhoReportId = PBI_CONFIG.desempenhoReportId || null;
 
-async function obterReportIdDesempenho(token) {
-  if (cachedDesempenhoReportId) return cachedDesempenhoReportId;
-
-  const res = await fetch(
-    `https://api.powerbi.com/v1.0/myorg/groups/${PBI_CONFIG.desempenhoWorkspaceId}/reports`,
-    {
-      method: 'GET',
+async function obterMwcTokenDesempenho(token) {
+  // 1. Tenta gerar o MWCToken diretamente pelo datasetId + workspaceId no WABI
+  try {
+    const genRes = await fetch(`${PBI_CONFIG.wabiBaseUrl}/metadata/v201606/generatemwctoken`, {
+      method: 'POST',
       headers: {
         'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
         'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        datasetObjectId: PBI_CONFIG.desempenhoDatasetId,
+        workspaceObjectId: PBI_CONFIG.desempenhoWorkspaceId
+      })
+    });
+    if (genRes.ok) {
+      const genJson = await genRes.json().catch(() => ({}));
+      const directToken = encontrarMwcToken(genJson);
+      if (directToken) return { mwcToken: directToken, reportId: cachedDesempenhoReportId };
+    }
+  } catch {}
+
+  // 2. Fallback: localiza o reportId associado ao dataset ES - DESEMPENHO
+  if (!cachedDesempenhoReportId) {
+    const endpoints = [
+      `https://api.powerbi.com/v1.0/myorg/groups/${PBI_CONFIG.desempenhoWorkspaceId}/reports`,
+      'https://api.powerbi.com/v1.0/myorg/reports'
+    ];
+    for (const url of endpoints) {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' }
+      }).catch(() => null);
+      if (res && res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const rep = (data.value || []).find(r => r.datasetId === PBI_CONFIG.desempenhoDatasetId);
+        if (rep && rep.id) {
+          cachedDesempenhoReportId = rep.id;
+          break;
+        }
       }
     }
-  );
+  }
 
-  if (res.ok) {
-    const data = await res.json().catch(() => ({}));
-    const rep = (data.value || []).find(r => r.datasetId === PBI_CONFIG.desempenhoDatasetId);
-    if (rep && rep.id) {
-      cachedDesempenhoReportId = rep.id;
-      return rep.id;
+  if (cachedDesempenhoReportId) {
+    const exploreRes = await fetch(
+      `${PBI_CONFIG.wabiBaseUrl}/explore/reports/${cachedDesempenhoReportId}/modelsAndExploration?preferReadOnlySession=true`,
+      {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Accept': 'application/json',
+          'X-PowerBI-HostEnv': 'Power BI Web App'
+        }
+      }
+    ).catch(() => null);
+
+    if (exploreRes && exploreRes.ok) {
+      const exploreJson = await exploreRes.json().catch(() => ({}));
+      const mwcToken = encontrarMwcToken(exploreJson);
+      if (mwcToken) return { mwcToken, reportId: cachedDesempenhoReportId };
     }
   }
-  return null;
+
+  return { mwcToken: null, reportId: cachedDesempenhoReportId };
 }
 
-function extrairValorEscalarDsr(queryResponse) {
-  const dm0 = queryResponse?.results?.[0]?.result?.data?.dsr?.DS?.[0]?.PH?.[0]?.DM0;
-  if (!Array.isArray(dm0) || !dm0.length) return null;
-  const row = dm0[0];
-  const raw =
-    row.M0 !== undefined && row.M0 !== null
-      ? row.M0
-      : Array.isArray(row.C) && row.C.length > 0
-        ? row.C[0]
-        : null;
+async function executarMedidaDesempenho(token, mwcToken, reportId, entity, property, nativeName) {
+  const sources = reportId
+    ? [{
+        ReportId: reportId,
+        HostProperties: {
+          ConsumptionMethod: 'Power BI Web App',
+          UserSession: crypto.randomUUID()
+        }
+      }]
+    : [];
 
-  if (raw === null || raw === undefined) return null;
-  const num = Number(raw);
-  return !isNaN(num) && String(raw).trim() !== '' ? num : String(raw);
-}
-
-async function executarMedidaDesempenho(token, mwcToken, entity, property, nativeName) {
   const payload = {
     version: '1.0.0',
     queries: [
@@ -123,7 +159,11 @@ async function executarMedidaDesempenho(token, mwcToken, entity, property, nativ
             }
           ]
         },
-        QueryId: crypto.randomUUID()
+        QueryId: crypto.randomUUID(),
+        ApplicationContext: {
+          DatasetId: PBI_CONFIG.desempenhoDatasetId,
+          Sources: sources
+        }
       }
     ],
     cancelQueries: [],
@@ -149,54 +189,39 @@ async function executarMedidaDesempenho(token, mwcToken, entity, property, nativ
     body: JSON.stringify(payload)
   });
 
-  if (!res.ok) return null;
   const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    console.warn(`[POWERBI] Falha na medida ${entity}.${property} (HTTP ${res.status}):`, json?.error?.message || '');
+    return null;
+  }
   return extrairValorEscalarDsr(json);
 }
 
 async function buscarMetricasDesempenhoBI(retry = true) {
   const token = await getValidToken();
-  let mwcToken = null;
-
-  try {
-    const repId = await obterReportIdDesempenho(token);
-    if (repId) {
-      const exploreRes = await fetch(
-        `${PBI_CONFIG.wabiBaseUrl}/explore/reports/${repId}/modelsAndExploration?preferReadOnlySession=true`,
-        {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/json',
-            'X-PowerBI-HostEnv': 'Power BI Web App'
-          }
-        }
-      );
-
-      if (exploreRes.status === 401 && retry && pbiState.refreshToken) {
-        await refreshAccessToken();
-        return buscarMetricasDesempenhoBI(false);
-      }
-
-      if (exploreRes.ok) {
-        const exploreJson = await exploreRes.json().catch(() => ({}));
-        mwcToken = encontrarMwcToken(exploreJson);
-      }
-    }
-  } catch (err) {
-    console.warn('[POWERBI] Aviso ao obter MWCToken de ES - DESEMPENHO:', err.message);
-  }
+  const { mwcToken, reportId } = await obterMwcTokenDesempenho(token);
 
   const [recuperacoesNecessarias, churnInadimplencia, churnGeralPrimario, ultimaAtualizacaoBi] = await Promise.all([
-    executarMedidaDesempenho(token, mwcToken, 'GERAL_MEDIDAS', 'RECUPERACAO NECESSARIA GERAL', 'Geral'),
-    executarMedidaDesempenho(token, mwcToken, 'MEDIDAS_CHURN', 'CHURN_GERAL_INADIMPLENCIA', 'CHURN_GERAL_INADIMPLENCIA'),
-    executarMedidaDesempenho(token, mwcToken, 'MEDIDAS_CHURN', 'CHURN_GERAL', 'CHURN_GERAL'),
-    executarMedidaDesempenho(token, mwcToken, 'AGORA', 'ATUALIZAÇÃO', 'ATUALIZAÇÃO1')
+    executarMedidaDesempenho(token, mwcToken, reportId, 'GERAL_MEDIDAS', 'RECUPERACAO NECESSARIA GERAL', 'Geral'),
+    executarMedidaDesempenho(token, mwcToken, reportId, 'MEDIDAS_CHURN', 'CHURN_GERAL_INADIMPLENCIA', 'CHURN_GERAL_INADIMPLENCIA'),
+    executarMedidaDesempenho(token, mwcToken, reportId, 'MEDIDAS_CHURN', 'CHURN_GERAL', 'CHURN_GERAL'),
+    executarMedidaDesempenho(token, mwcToken, reportId, 'AGORA', 'ATUALIZAÇÃO', 'ATUALIZAÇÃO1')
   ]);
+
+  if (
+    retry &&
+    pbiState.refreshToken &&
+    recuperacoesNecessarias === null &&
+    churnInadimplencia === null &&
+    churnGeralPrimario === null
+  ) {
+    await refreshAccessToken();
+    return buscarMetricasDesempenhoBI(false);
+  }
 
   let churnGeral = churnGeralPrimario;
   if (churnGeral === null) {
-    churnGeral = await executarMedidaDesempenho(token, mwcToken, 'MEDIDAS_CHURN', 'CHURN GERAL', 'CHURN GERAL');
+    churnGeral = await executarMedidaDesempenho(token, mwcToken, reportId, 'MEDIDAS_CHURN', 'CHURN GERAL', 'CHURN GERAL');
   }
 
   return {
@@ -206,6 +231,22 @@ async function buscarMetricasDesempenhoBI(retry = true) {
     ultimaAtualizacaoBi: typeof ultimaAtualizacaoBi === 'string' ? ultimaAtualizacaoBi : null,
     atualizadoEm: new Date().toISOString()
   };
+}
+
+function extrairValorEscalarDsr(queryResponse) {
+  const dm0 = queryResponse?.results?.[0]?.result?.data?.dsr?.DS?.[0]?.PH?.[0]?.DM0;
+  if (!Array.isArray(dm0) || !dm0.length) return null;
+  const row = dm0[0];
+  const raw =
+    row.M0 !== undefined && row.M0 !== null
+      ? row.M0
+      : Array.isArray(row.C) && row.C.length > 0
+        ? row.C[0]
+        : null;
+
+  if (raw === null || raw === undefined) return null;
+  const num = Number(raw);
+  return !isNaN(num) && String(raw).trim() !== '' ? num : String(raw);
 }
 
 function decodeJwtPayload(token) {

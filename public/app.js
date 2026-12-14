@@ -817,8 +817,11 @@ function formatarPercentualBi(valor) {
 async function loadBiDashboardMetrics() {
   try {
     const res = await fetch('/api/dashboard/bi-metrics');
-    if (!res.ok) return;
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if ($('biKpiMetaSub') && data.error) $('biKpiMetaSub').textContent = data.error;
+      return;
+    }
 
     if (!data.connected) {
       if ($('biKpiMetaSub')) $('biKpiMetaSub').textContent = 'Conecte o Power BI no topo para visualizar';
