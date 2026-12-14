@@ -837,11 +837,85 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       LIMIT 250
     `, [validMonth]);
 
+    const heatmapRes = await pool.query(`
+      WITH filtered AS (
+        SELECT
+          *,
+          COALESCE(
+            NULLIF(fatura_id, ''),
+            NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM'),
+            telefone || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
+          ) AS chave_fatura
+        FROM dispatch_logs
+        WHERE ${dateFilter} ${batchCondition} ${monthCondition}
+      ),
+      faturas_pagas AS (
+        SELECT
+          chave_fatura,
+          MAX(valor_recuperado) FILTER (WHERE recuperado = TRUE) AS valor_rec,
+          MIN(
+            CASE
+              WHEN data_pagamento IS NOT NULL
+                AND (
+                  EXTRACT(HOUR FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) <> 0
+                  OR EXTRACT(MINUTE FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) <> 0
+                  OR EXTRACT(SECOND FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) <> 0
+                )
+                THEN data_pagamento AT TIME ZONE 'America/Sao_Paulo'
+              WHEN detectado_em IS NOT NULL
+                THEN detectado_em AT TIME ZONE 'America/Sao_Paulo'
+              ELSE COALESCE(data_pagamento, enviado_em) AT TIME ZONE 'America/Sao_Paulo'
+            END
+          ) AS ts_local
+        FROM filtered
+        WHERE (status = 'enviado' OR status IS NULL)
+          AND recuperado = TRUE
+        GROUP BY chave_fatura
+      )
+      SELECT
+        EXTRACT(DOW FROM ts_local)::int AS dow,
+        EXTRACT(HOUR FROM ts_local)::int AS hora,
+        COUNT(*)::int AS qtd,
+        COALESCE(SUM(valor_rec), 0)::float AS valor
+      FROM faturas_pagas
+      WHERE ts_local IS NOT NULL
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+    `, params);
+
+    const hourlyBuckets = Array.from({ length: 24 }, (_, h) => ({
+      hora: h,
+      label: `${String(h).padStart(2, '0')}h`,
+      qtd: 0,
+      valor: 0
+    }));
+
+    for (const row of heatmapRes.rows) {
+      const h = Number(row.hora);
+      if (hourlyBuckets[h]) {
+        hourlyBuckets[h].qtd += Number(row.qtd || 0);
+        hourlyBuckets[h].valor += Number(row.valor || 0);
+      }
+    }
+
+    const totalPagosHorarios = hourlyBuckets.reduce((acc, b) => acc + b.qtd, 0);
+    let acumulado = 0;
+    const hourlyDistribution = hourlyBuckets.map(b => {
+      acumulado += b.qtd;
+      return {
+        ...b,
+        pctTotal: totalPagosHorarios > 0 ? Number(((b.qtd / totalPagosHorarios) * 100).toFixed(1)) : 0,
+        pctAcumulado: totalPagosHorarios > 0 ? Number(((acumulado / totalPagosHorarios) * 100).toFixed(1)) : 0
+      };
+    });
+
     return {
       kpis: kpiRes.rows[0],
       daily: dailyRes.rows,
       topErrors: errorsRes.rows,
-      batches: batchesRes.rows
+      batches: batchesRes.rows,
+      heatmapMatrix: heatmapRes.rows,
+      hourlyDistribution
     };
   }
 
@@ -853,7 +927,9 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
     },
     daily: [],
     topErrors: [],
-    batches: []
+    batches: [],
+    heatmapMatrix: [],
+    hourlyDistribution: []
   };
 }
 

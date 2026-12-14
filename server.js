@@ -428,138 +428,186 @@ app.get('/api/dashboard/bi-metrics', requireAuth, async (req, res) => {
   }
 });
 
-let isSyncingPayments = false;
+let syncJob = {
+  running: false,
+  mode: 'payments', // 'payments' | 'tags'
+  current: 0,
+  total: 0,
+  percent: 0,
+  novosPagos: 0,
+  novosRecuperados: 0,
+  pagosAtualizados: 0,
+  inadimplentesAtualizados: 0,
+  erros: 0,
+  primeiroErro: null,
+  finishedAt: 0
+};
+
+function emitSyncState() {
+  queue.broadcast('sync_progress', { ...syncJob });
+}
+
+app.get('/api/dashboard/sync-status', requireAuth, (req, res) => {
+  res.json(syncJob);
+});
 
 app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
-  if (isSyncingPayments) {
-    return res.status(409).json({ error: 'Já existe uma verificação de pagamentos em andamento.' });
+  if (syncJob.running) {
+    return res.status(409).json({ error: 'Já existe uma sincronização em andamento.' });
   }
 
-  isSyncingPayments = true;
   try {
-    const batchId = req.body?.batchId || null; const pendentes = await db.getPendingPaymentChecks(batchId);
+    const batchId = req.body?.batchId || null;
+    const pendentes = await db.getPendingPaymentChecks(batchId);
     const total = pendentes.length;
-    let verificados = 0;
-    let novosPagos = 0;
-    let novosRecuperados = 0;
-    let erros = 0;
-    let primeiroErro = null;
 
-    queue.broadcast('sync_progress', { running: true, current: 0, total, percent: 0, novosRecuperados: 0 });
-
-    for (let i = 0; i < total; i++) {
-      const item = pendentes[i];
-      try {
-        const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em, item.fatura_id);
-        verificados++;
-        if (result.pago) {
-          let tagPagoAplicada = false;
-          try {
-            await chatguru.aplicarTagPago(item.telefone);
-            tagPagoAplicada = true;
-          } catch (tagErr) {
-            console.warn(`[SYNC] Aviso ao aplicar tag pago em ${item.telefone}:`, tagErr.message);
-          }
-          await db.markPaymentStatus(item.id, { ...result, tagPagoAplicada });
-          novosPagos++;
-          if (result.recuperado) novosRecuperados++;
-        }
-      } catch (err) {
-        erros++;
-        if (!primeiroErro) primeiroErro = err.message;
-        console.error(`[SYNC] Erro cadastro ${item.id_cadastro}:`, err.message);
-      }
-
-      const current = i + 1;
-      const percent = total > 0 ? Math.round((current / total) * 100) : 100;
-      queue.broadcast('sync_progress', { running: true, current, total, percent, novosRecuperados });
+    if (total === 0) {
+      syncJob = {
+        running: false,
+        mode: 'payments',
+        current: 0,
+        total: 0,
+        percent: 100,
+        novosPagos: 0,
+        novosRecuperados: 0,
+        pagosAtualizados: 0,
+        inadimplentesAtualizados: 0,
+        erros: 0,
+        primeiroErro: null,
+        finishedAt: Date.now()
+      };
+      return res.json({ ok: true, started: false, total: 0 });
     }
 
-    queue.broadcast('sync_progress', { running: false, current: total, total, percent: 100, novosRecuperados });
-    res.json({ ok: true, totalPendentes: total, verificados, novosPagos, novosRecuperados, erros, primeiroErro });
+    syncJob = {
+      running: true,
+      mode: 'payments',
+      current: 0,
+      total,
+      percent: 0,
+      novosPagos: 0,
+      novosRecuperados: 0,
+      pagosAtualizados: 0,
+      inadimplentesAtualizados: 0,
+      erros: 0,
+      primeiroErro: null,
+      finishedAt: 0
+    };
+    emitSyncState();
+
+    // Responde imediatamente para não travar a requisição HTTP no Render
+    res.json({ ok: true, started: true, total });
+
+    // Processa em segundo plano atualizando SSE e /sync-status a cada fatura
+    (async () => {
+      try {
+        for (let i = 0; i < total; i++) {
+          const item = pendentes[i];
+          try {
+            const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em, item.fatura_id);
+            if (result.pago) {
+              let tagPagoAplicada = false;
+              try {
+                await chatguru.aplicarTagPago(item.telefone);
+                tagPagoAplicada = true;
+              } catch (tagErr) {
+                console.warn(`[SYNC] Aviso ao aplicar tag pago em ${security.maskPhone(item.telefone)}:`, tagErr.message);
+              }
+              await db.markPaymentStatus(item.id, { ...result, tagPagoAplicada });
+              syncJob.novosPagos++;
+              if (result.recuperado) syncJob.novosRecuperados++;
+            }
+          } catch (err) {
+            syncJob.erros++;
+            if (!syncJob.primeiroErro) syncJob.primeiroErro = err.message;
+            console.error(`[SYNC] Erro cadastro ${item.id_cadastro}:`, err.message);
+          }
+
+          syncJob.current = i + 1;
+          syncJob.percent = Math.round((syncJob.current / total) * 100);
+          emitSyncState();
+        }
+      } finally {
+        syncJob.running = false;
+        syncJob.percent = 100;
+        syncJob.finishedAt = Date.now();
+        emitSyncState();
+      }
+    })();
   } catch (err) {
-    queue.broadcast('sync_progress', { running: false, current: 0, total: 0, percent: 0 });
+    syncJob.running = false;
+    emitSyncState();
     res.status(500).json({ error: err.message });
-  } finally {
-    isSyncingPayments = false;
   }
 });
 
-let isSyncingTags = false;
-
 app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) => {
-  if (isSyncingTags) {
-    return res.status(409).json({ error: 'Já existe uma sincronização de tags em andamento.' });
+  if (syncJob.running) {
+    return res.status(409).json({ error: 'Já existe uma sincronização em andamento.' });
   }
 
-  isSyncingTags = true;
   try {
     const pendentes = await db.getPendingRetroactiveTagSync();
     const total = pendentes.length;
-    let pagosAtualizados = 0;
-    let inadimplentesAtualizados = 0;
-    let erros = 0;
-    let primeiroErro = null;
 
-    queue.broadcast('sync_progress', {
+    if (total === 0) {
+      return res.json({ ok: true, started: false, total: 0 });
+    }
+
+    syncJob = {
       running: true,
       mode: 'tags',
       current: 0,
       total,
       percent: 0,
+      novosPagos: 0,
+      novosRecuperados: 0,
       pagosAtualizados: 0,
-      inadimplentesAtualizados: 0
-    });
+      inadimplentesAtualizados: 0,
+      erros: 0,
+      primeiroErro: null,
+      finishedAt: 0
+    };
+    emitSyncState();
 
-    for (let i = 0; i < total; i++) {
-      const item = pendentes[i];
+    res.json({ ok: true, started: true, total });
+
+    (async () => {
       try {
-        if (item.ja_pagou) {
-          await chatguru.aplicarTagPago(item.telefone);
-          await db.markRetroactiveTagApplied(item.telefone, 'pago');
-          pagosAtualizados++;
-        } else {
-          await chatguru.aplicarTagInadimplente(item.telefone);
-          await db.markRetroactiveTagApplied(item.telefone, 'inadimplente');
-          inadimplentesAtualizados++;
+        for (let i = 0; i < total; i++) {
+          const item = pendentes[i];
+          try {
+            if (item.ja_pagou) {
+              await chatguru.aplicarTagPago(item.telefone);
+              await db.markRetroactiveTagApplied(item.telefone, 'pago');
+              syncJob.pagosAtualizados++;
+            } else {
+              await chatguru.aplicarTagInadimplente(item.telefone);
+              await db.markRetroactiveTagApplied(item.telefone, 'inadimplente');
+              syncJob.inadimplentesAtualizados++;
+            }
+          } catch (err) {
+            syncJob.erros++;
+            if (!syncJob.primeiroErro) syncJob.primeiroErro = err.message;
+            console.error(`[TAGS] Erro telefone ${security.maskPhone(item.telefone)}:`, err.message);
+          }
+
+          syncJob.current = i + 1;
+          syncJob.percent = Math.round((syncJob.current / total) * 100);
+          syncJob.novosRecuperados = syncJob.pagosAtualizados + syncJob.inadimplentesAtualizados;
+          emitSyncState();
         }
-      } catch (err) {
-        erros++;
-        if (!primeiroErro) primeiroErro = err.message;
-        console.error(`[TAGS] Erro telefone ${item.telefone}:`, err.message);
+      } finally {
+        syncJob.running = false;
+        syncJob.percent = 100;
+        syncJob.finishedAt = Date.now();
+        emitSyncState();
       }
-
-      const current = i + 1;
-      const percent = total > 0 ? Math.round((current / total) * 100) : 100;
-      queue.broadcast('sync_progress', {
-        running: true,
-        mode: 'tags',
-        current,
-        total,
-        percent,
-        pagosAtualizados,
-        inadimplentesAtualizados,
-        novosRecuperados: pagosAtualizados + inadimplentesAtualizados
-      });
-    }
-
-    queue.broadcast('sync_progress', {
-      running: false,
-      mode: 'tags',
-      current: total,
-      total,
-      percent: 100,
-      pagosAtualizados,
-      inadimplentesAtualizados,
-      novosRecuperados: pagosAtualizados + inadimplentesAtualizados
-    });
-
-    res.json({ ok: true, total, pagosAtualizados, inadimplentesAtualizados, erros, primeiroErro });
+    })();
   } catch (err) {
-    queue.broadcast('sync_progress', { running: false, current: 0, total: 0, percent: 0 });
+    syncJob.running = false;
+    emitSyncState();
     res.status(500).json({ error: err.message });
-  } finally {
-    isSyncingTags = false;
   }
 });
 

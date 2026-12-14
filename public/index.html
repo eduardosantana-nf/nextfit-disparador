@@ -395,6 +395,66 @@
           </div>
         </div>
 
+        <!-- Seção 3: Inteligência de Horários de Pagamento -->
+        <div class="section-divider-label" style="margin-top: 22px;">INTELIGÊNCIA DE HORÁRIOS DE PAGAMENTO</div>
+
+        <div class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 16px;">
+          <div class="kpi-card kpi-card-success">
+            <span>Horário de Ouro (Pico de Baixas)</span>
+            <strong id="hmInsightPeakHour" class="mono text-emerald">—</strong>
+            <small id="hmInsightPeakHourSub" class="sub">Aguardando pagamentos confirmados</small>
+          </div>
+          <div class="kpi-card">
+            <span>Dia da Semana com Mais Pagamentos</span>
+            <strong id="hmInsightPeakDay">—</strong>
+            <small id="hmInsightPeakDaySub" class="sub">Distribuição semanal</small>
+          </div>
+          <div class="kpi-card kpi-card-accent">
+            <span>Janela Recomendada p/ Disparar</span>
+            <strong id="hmInsightBestWindow" class="mono" style="color:#DDD6FE;">—</strong>
+            <small id="hmInsightBestWindowSub" class="sub">Antecipa o pico de abertura e pagamento</small>
+          </div>
+        </div>
+
+        <div class="chart-card" style="margin-bottom: 16px;">
+          <div class="view-toolbar" style="margin-bottom: 12px;">
+            <div>
+              <h3 style="margin-bottom: 2px;">Mapa de Calor: Pagamentos por Dia da Semana e Hora</h3>
+              <div class="sub">Passe o cursor sobre qualquer célula para ver volume, participação (%) e receita recuperada.</div>
+            </div>
+            <div class="toolbar-group">
+              <div class="period-pills">
+                <button type="button" class="hm-metric-btn period-btn active" data-metric="qtd">Quantidade</button>
+                <button type="button" class="hm-metric-btn period-btn" data-metric="valor">Valor (R$)</button>
+              </div>
+              <div class="heatmap-legend">
+                <span class="sub">Menor</span>
+                <span class="hm-swatch" style="background: rgba(255,255,255,0.03);"></span>
+                <span class="hm-swatch" style="background: rgba(16,185,129,0.20);"></span>
+                <span class="hm-swatch" style="background: rgba(16,185,129,0.42);"></span>
+                <span class="hm-swatch" style="background: rgba(16,185,129,0.68);"></span>
+                <span class="hm-swatch" style="background: #10B981;"></span>
+                <span class="sub">Maior</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="paymentHeatmapWrap" class="heatmap-wrap"></div>
+        </div>
+
+        <div class="chart-card" style="margin-bottom: 16px;">
+          <div class="view-toolbar" style="margin-bottom: 10px;">
+            <div>
+              <h3 style="margin-bottom: 2px;">Curva Horária: Volume de Pagamentos (Barras) vs. % Acumulado no Dia (Linha)</h3>
+              <div class="sub">Barras em verde destacam as 3 horas de maior conversão; a linha roxa mostra a velocidade acumulada ao longo do dia.</div>
+            </div>
+          </div>
+          <canvas id="hourlyComboChart" height="95"></canvas>
+        </div>
+
+        <!-- Tooltip Flutuante do Mapa de Calor -->
+        <div id="hmFloatingTooltip" class="hm-tooltip hidden"></div>
+
         <div class="chart-card" style="margin-top: 16px;">
           <h3>Principais Motivos de Erro</h3>
           <ul id="topErrorsList" class="errors-list"></ul>

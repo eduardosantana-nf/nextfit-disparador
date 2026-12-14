@@ -18,6 +18,10 @@ let cohortListCache = [];
 let currentPeriod = 'all';
 let currentBatchFilter = '';
 
+let hourlyChartInstance = null;
+let heatmapMetricMode = 'qtd'; // 'qtd' | 'valor'
+let lastDashboardDataCache = null;
+
 function getCurrentMonthSP() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
 }
@@ -477,6 +481,76 @@ function updateSyncProgressBars(p) {
   }
 }
 
+let syncPollTimer = null;
+let lastSyncFinishedAt = 0;
+
+function setSyncButtonsDisabled(disabled) {
+  const b1 = $('btnSyncPayments');
+  const b2 = $('btnSyncCohortBatch');
+  const b3 = $('btnSyncTagsRetroactive');
+  if (b1) {
+    b1.disabled = disabled;
+    b1.textContent = disabled ? 'Verificando...' : 'Verificar Pagamentos';
+  }
+  if (b2) {
+    b2.disabled = disabled;
+    b2.textContent = disabled ? 'Verificando lote...' : 'Verificar Pagamentos deste Lote';
+  }
+  if (b3) {
+    b3.disabled = disabled;
+    b3.textContent = disabled ? 'Sincronizando...' : 'Sincronizar Tags';
+  }
+}
+
+async function handleSyncFinished(p) {
+  if (p.finishedAt && p.finishedAt === lastSyncFinishedAt) return;
+  if (p.finishedAt) lastSyncFinishedAt = p.finishedAt;
+
+  setSyncButtonsDisabled(false);
+  updateSyncProgressBars({ running: false });
+
+  if (p.mode === 'tags') {
+    showToast(
+      `Tags atualizadas! Processados: ${p.total} • Pago: ${p.pagosAtualizados} • Inadimplente: ${p.inadimplentesAtualizados}`,
+      'success',
+      6000
+    );
+  } else {
+    showToast(
+      `Verificação concluída: ${p.current} faturas checadas • ${p.novosPagos} novos pagos • ${p.novosRecuperados} recuperados.`,
+      'success',
+      6000
+    );
+    await loadHistoryAndDashboard();
+    if (currentSection === 'cohort') await loadCohortData();
+  }
+}
+
+function startSyncPolling() {
+  if (syncPollTimer) return;
+  setSyncButtonsDisabled(true);
+
+  const poll = async () => {
+    try {
+      const res = await fetch('/api/dashboard/sync-status');
+      if (!res.ok) return;
+      const st = await res.json();
+
+      if (st.running) {
+        updateSyncProgressBars(st);
+        syncPollTimer = setTimeout(poll, 800);
+      } else {
+        syncPollTimer = null;
+        await handleSyncFinished(st);
+      }
+    } catch {
+      syncPollTimer = setTimeout(poll, 1500);
+    }
+  };
+
+  syncPollTimer = setTimeout(poll, 600);
+}
+
 $('btnSyncTagsRetroactive').addEventListener('click', async () => {
   const ok = await showConfirmModal({
     title: 'Sincronizar Tags no ChatGuru',
@@ -485,26 +559,22 @@ $('btnSyncTagsRetroactive').addEventListener('click', async () => {
   });
   if (!ok) return;
 
-  const btn = $('btnSyncTagsRetroactive');
-  btn.disabled = true;
-  btn.textContent = 'Sincronizando...';
-  updateSyncProgressBars({ running: true, mode: 'tags', current: 0, total: 0, percent: 5 });
+  setSyncButtonsDisabled(true);
+  updateSyncProgressBars({ running: true, mode: 'tags', current: 0, total: 0, percent: 2 });
   try {
     const res = await fetch('/api/chatguru/sync-tags-retroactive', { method: 'POST' });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao sincronizar tags.');
-    updateSyncProgressBars({ running: false });
-    showToast(
-      `Tags atualizadas! Processados: ${data.total} • Pago: ${data.pagosAtualizados} • Inadimplente: ${data.inadimplentesAtualizados}`,
-      'success',
-      6000
-    );
+    if (!data.started) {
+      setSyncButtonsDisabled(false);
+      updateSyncProgressBars({ running: false });
+      return showToast('Nenhum contato pendente para sincronizar tags.', 'info');
+    }
+    startSyncPolling();
   } catch (err) {
+    setSyncButtonsDisabled(false);
     updateSyncProgressBars({ running: false });
     showToast(err.message, 'error');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Sincronizar Tags';
   }
 });
 
@@ -512,10 +582,8 @@ $('btnRefreshCohort').addEventListener('click', () => loadCohortData());
 
 $('btnSyncCohortBatch').addEventListener('click', async () => {
   if (!selectedCohortId) return;
-  const btn = $('btnSyncCohortBatch');
-  btn.disabled = true;
-  btn.textContent = 'Verificando lote...';
-  updateSyncProgressBars({ running: true, current: 0, total: 0, percent: 5, novosRecuperados: 0 });
+  setSyncButtonsDisabled(true);
+  updateSyncProgressBars({ running: true, current: 0, total: 0, percent: 2, novosRecuperados: 0 });
   try {
     const res = await fetch('/api/dashboard/sync-payments', {
       method: 'POST',
@@ -524,16 +592,16 @@ $('btnSyncCohortBatch').addEventListener('click', async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar lote.');
-    updateSyncProgressBars({ running: false });
-    showToast(`Lote verificado: ${data.verificados} faturas checadas, ${data.novosPagos} novos pagos.`, 'success');
-    await loadCohortData();
-    await loadHistoryAndDashboard();
+    if (!data.started) {
+      setSyncButtonsDisabled(false);
+      updateSyncProgressBars({ running: false });
+      return showToast('Nenhuma fatura em aberto pendente neste lote.', 'info');
+    }
+    startSyncPolling();
   } catch (err) {
+    setSyncButtonsDisabled(false);
     updateSyncProgressBars({ running: false });
     showToast(err.message, 'error');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Verificar Pagamentos deste Lote';
   }
 });
 
@@ -569,30 +637,36 @@ document.querySelectorAll('.cat-pill').forEach(btn => {
   });
 });
 
-async function init() {
-  syncMonthUi();
-  const res = await fetch('/api/config');
-  const cfg = await res.json();
+let sseSource = null;
 
-  $('agenteSelect').innerHTML = cfg.agentes
-    .map(a => `<option value="${a.id}">${a.nome}</option>`)
-    .join('');
-
-  dialogCatalog = cfg.dialogos || [];
-  renderDialogOptions();
-
-  updateAuthUI(cfg.auth);
-  connectSSE();
+function disconnectSSE() {
+  if (sseSource) {
+    sseSource.close();
+    sseSource = null;
+  }
 }
 
 function connectSSE() {
+  disconnectSSE();
   const evt = new EventSource('/api/events');
+  sseSource = evt;
+
   evt.addEventListener('state', e => {
     snapshot = JSON.parse(e.data);
     render();
   });
   evt.addEventListener('sync_progress', e => {
-    updateSyncProgressBars(JSON.parse(e.data));
+    const p = JSON.parse(e.data);
+    if (p.running) {
+      setSyncButtonsDisabled(true);
+      updateSyncProgressBars(p);
+    } else if (p.finishedAt) {
+      if (syncPollTimer) {
+        clearTimeout(syncPollTimer);
+        syncPollTimer = null;
+      }
+      handleSyncFinished(p);
+    }
   });
   evt.addEventListener('ai_progress', e => {
     const p = JSON.parse(e.data);
@@ -607,6 +681,48 @@ function connectSSE() {
       box.classList.add('hidden');
     }
   });
+}
+
+async function init() {
+  syncMonthUi();
+  const res = await fetch('/api/config');
+  const cfg = await res.json();
+
+  $('agenteSelect').innerHTML = (cfg.agentes || [])
+    .map(a => `<option value="${a.id}">${a.nome}</option>`)
+    .join('');
+
+  dialogCatalog = cfg.dialogos || [];
+  renderDialogOptions();
+
+  updateAuthUI(cfg.auth);
+}
+
+function updateAuthUI(auth) {
+  if (auth && auth.connected) {
+    $('loginGate').classList.add('hidden');
+    $('appShell').classList.remove('hidden');
+    $('authLabel').textContent = auth.userEmail;
+    connectSSE();
+    refreshPbiStatus();
+    refreshCgWebStatus();
+    loadHistoryAndDashboard();
+
+    // Se já houver verificação rodando no servidor ao abrir/recarregar a página, retoma a barra
+    fetch('/api/dashboard/sync-status')
+      .then(r => (r.ok ? r.json() : null))
+      .then(st => {
+        if (st && st.running) {
+          updateSyncProgressBars(st);
+          startSyncPolling();
+        }
+      })
+      .catch(() => {});
+  } else {
+    disconnectSSE();
+    $('loginGate').classList.remove('hidden');
+    $('appShell').classList.add('hidden');
+  }
 }
 
 async function loadHistoryAndDashboard() {
@@ -649,20 +765,6 @@ async function loadHistoryAndDashboard() {
     }
   } catch (e) {
     console.error('Erro ao carregar histórico/dashboard:', e);
-  }
-}
-
-function updateAuthUI(auth) {
-  if (auth && auth.connected) {
-    $('loginGate').classList.add('hidden');
-    $('appShell').classList.remove('hidden');
-    $('authLabel').textContent = auth.userEmail;
-    refreshPbiStatus();
-    refreshCgWebStatus();
-    loadHistoryAndDashboard();
-  } else {
-    $('loginGate').classList.remove('hidden');
-    $('appShell').classList.add('hidden');
   }
 }
 
@@ -1175,7 +1277,315 @@ function formatarTempoMedio(segundos) {
   return restoHoras > 0 ? `${dias}d ${restoHoras}h` : `${dias}d`;
 }
 
+document.querySelectorAll('.hm-metric-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.hm-metric-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    heatmapMetricMode = btn.dataset.metric || 'qtd';
+    if (lastDashboardDataCache) renderPaymentHeatmapAndHourlyChart(lastDashboardDataCache);
+  });
+});
+
+function formatCompactBRL(val) {
+  const n = Number(val || 0);
+  if (n >= 1000) return `R$ ${(n / 1000).toFixed(1).replace('.', ',')}k`;
+  return `R$ ${Math.round(n)}`;
+}
+
+function renderPaymentHeatmapAndHourlyChart(data) {
+  const matrixRaw = Array.isArray(data.heatmapMatrix) ? data.heatmapMatrix : [];
+  const hourly = Array.isArray(data.hourlyDistribution) && data.hourlyDistribution.length === 24
+    ? data.hourlyDistribution
+    : Array.from({ length: 24 }, (_, h) => ({
+        hora: h,
+        label: `${String(h).padStart(2, '0')}h`,
+        qtd: 0,
+        valor: 0,
+        pctTotal: 0,
+        pctAcumulado: 0
+      }));
+
+  // Ordem corporativa: Segunda (1) até Domingo (0)
+  const diasOrdem = [
+    { dow: 1, curto: 'Seg', completo: 'Segunda-feira' },
+    { dow: 2, curto: 'Ter', completo: 'Terça-feira' },
+    { dow: 3, curto: 'Qua', completo: 'Quarta-feira' },
+    { dow: 4, curto: 'Qui', completo: 'Quinta-feira' },
+    { dow: 5, curto: 'Sex', completo: 'Sexta-feira' },
+    { dow: 6, curto: 'Sáb', completo: 'Sábado' },
+    { dow: 0, curto: 'Dom', completo: 'Domingo' }
+  ];
+
+  // Indexa células [dow][hora]
+  const grid = {};
+  for (const d of diasOrdem) {
+    grid[d.dow] = Array.from({ length: 24 }, () => ({ qtd: 0, valor: 0 }));
+  }
+
+  let totalGeralQtd = 0;
+  let totalGeralValor = 0;
+
+  for (const row of matrixRaw) {
+    const dow = Number(row.dow);
+    const h = Number(row.hora);
+    const qtd = Number(row.qtd || 0);
+    const valor = Number(row.valor || 0);
+    if (grid[dow] && grid[dow][h]) {
+      grid[dow][h].qtd += qtd;
+      grid[dow][h].valor += valor;
+      totalGeralQtd += qtd;
+      totalGeralValor += valor;
+    }
+  }
+
+  // 1. Atualiza os 3 Cards de Insights Executivos
+  const sortedHours = [...hourly].sort((a, b) => b.qtd - a.qtd);
+  const peakHour = sortedHours[0];
+  const dayTotals = diasOrdem.map(d => {
+    const qtd = grid[d.dow].reduce((s, c) => s + c.qtd, 0);
+    const valor = grid[d.dow].reduce((s, c) => s + c.valor, 0);
+    return { ...d, qtd, valor };
+  });
+  const peakDay = [...dayTotals].sort((a, b) => b.qtd - a.qtd)[0];
+
+  if (totalGeralQtd > 0 && peakHour && peakHour.qtd > 0) {
+    const nextH = String((peakHour.hora + 1) % 24).padStart(2, '0');
+    $('hmInsightPeakHour').textContent = `${peakHour.label} às ${nextH}h`;
+    $('hmInsightPeakHourSub').textContent =
+      `${peakHour.qtd} pagamentos (${peakHour.pctTotal}%) • ${peakHour.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`;
+
+    const pctDay = ((peakDay.qtd / totalGeralQtd) * 100).toFixed(1);
+    $('hmInsightPeakDay').textContent = peakDay.completo;
+    $('hmInsightPeakDaySub').textContent =
+      `${peakDay.qtd} pagamentos (${pctDay}%) • ${peakDay.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`;
+
+    // Janela recomendada: 1h antes do horário de ouro até o horário de ouro
+    const startRec = String(Math.max(8, peakHour.hora - 1)).padStart(2, '0');
+    const endRec = String(Math.max(9, peakHour.hora)).padStart(2, '0');
+    $('hmInsightBestWindow').textContent = `${startRec}h00 – ${endRec}h30`;
+    $('hmInsightBestWindowSub').textContent =
+      `Disparar antes do pico (${peakHour.label}) aumenta conversão imediata`;
+  } else {
+    $('hmInsightPeakHour').textContent = '—';
+    $('hmInsightPeakHourSub').textContent = 'Sem pagamentos confirmados no filtro';
+    $('hmInsightPeakDay').textContent = '—';
+    $('hmInsightPeakDaySub').textContent = 'Sem pagamentos confirmados no filtro';
+    $('hmInsightBestWindow').textContent = '09h00 – 11h00';
+    $('hmInsightBestWindowSub').textContent = 'Janela comercial padrão recomendada';
+  }
+
+  // 2. Renderiza o Mapa de Calor (7x24)
+  let maxCellMetric = 0;
+  for (const d of diasOrdem) {
+    for (let h = 0; h < 24; h++) {
+      const val = heatmapMetricMode === 'valor' ? grid[d.dow][h].valor : grid[d.dow][h].qtd;
+      if (val > maxCellMetric) maxCellMetric = val;
+    }
+  }
+
+  const getHeatStyle = metricVal => {
+    if (!metricVal || maxCellMetric <= 0) {
+      return 'background: rgba(255,255,255,0.025); color: #52525B;';
+    }
+    const ratio = metricVal / maxCellMetric;
+    if (ratio >= 0.8) return 'background: #10B981; color: #022C22; font-weight: 700;';
+    if (ratio >= 0.55) return 'background: rgba(16, 185, 129, 0.68); color: #ECFDF5;';
+    if (ratio >= 0.30) return 'background: rgba(16, 185, 129, 0.42); color: #ECFDF5;';
+    return 'background: rgba(16, 185, 129, 0.20); color: #D1FAE5;';
+  };
+
+  const headerHoursHtml = Array.from({ length: 24 }, (_, h) => {
+    const isCom = h >= 8 && h <= 18;
+    return `<th class="${isCom ? 'hm-commercial' : ''}" title="${isCom ? 'Horário comercial' : 'Fora do horário comercial'}">${String(h).padStart(2, '0')}h</th>`;
+  }).join('');
+
+  const rowsHtml = dayTotals.map(d => {
+    const cellsHtml = Array.from({ length: 24 }, (_, h) => {
+      const cell = grid[d.dow][h];
+      const metricVal = heatmapMetricMode === 'valor' ? cell.valor : cell.qtd;
+      const displayTxt = cell.qtd === 0
+        ? '·'
+        : heatmapMetricMode === 'valor'
+          ? formatCompactBRL(cell.valor).replace('R$ ', '')
+          : String(cell.qtd);
+      const pctShare = totalGeralQtd > 0 ? ((cell.qtd / totalGeralQtd) * 100).toFixed(1) : '0.0';
+
+      return `
+        <td>
+          <div
+            class="hm-cell"
+            style="${getHeatStyle(metricVal)}"
+            data-day="${escapeHtml(d.completo)}"
+            data-hour="${String(h).padStart(2, '0')}h às ${String((h + 1) % 24).padStart(2, '0')}h"
+            data-qtd="${cell.qtd}"
+            data-pct="${pctShare}"
+            data-valor="${escapeHtml(cell.valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))}"
+          >${displayTxt}</div>
+        </td>`;
+    }).join('');
+
+    const totalRowTxt = heatmapMetricMode === 'valor'
+      ? formatCompactBRL(d.valor)
+      : `${d.qtd}`;
+
+    return `
+      <tr>
+        <td class="hm-day-label">${d.curto}</td>
+        ${cellsHtml}
+        <td><div class="hm-total-cell">${totalRowTxt}</div></td>
+      </tr>`;
+  }).join('');
+
+  const footerTotalsHtml = hourly.map(b => {
+    const txt = b.qtd === 0
+      ? '0'
+      : heatmapMetricMode === 'valor'
+        ? formatCompactBRL(b.valor).replace('R$ ', '')
+        : String(b.qtd);
+    return `<td class="hm-col-total">${txt}</td>`;
+  }).join('');
+
+  const totalGeralTxt = heatmapMetricMode === 'valor'
+    ? formatCompactBRL(totalGeralValor)
+    : String(totalGeralQtd);
+
+  $('paymentHeatmapWrap').innerHTML = `
+    <table class="heatmap-table">
+      <thead>
+        <tr>
+          <th></th>
+          ${headerHoursHtml}
+          <th>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+        <tr>
+          <td class="hm-day-label" style="color:var(--text-muted); font-size:11px;">Total</td>
+          ${footerTotalsHtml}
+          <td class="hm-col-total" style="color:#34D399; font-weight:700;">${totalGeralTxt}</td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+
+  // Eventos do Tooltip Interativo
+  const tooltip = $('hmFloatingTooltip');
+  $('paymentHeatmapWrap').querySelectorAll('.hm-cell').forEach(el => {
+    el.addEventListener('mouseenter', () => {
+      tooltip.innerHTML = `
+        <div style="font-weight:700; color:#fff; margin-bottom:3px;">${el.dataset.day} • ${el.dataset.hour}</div>
+        <div>Pagamentos: <strong class="mono" style="color:#34D399;">${el.dataset.qtd}</strong> <span class="sub">(${el.dataset.pct}%)</span></div>
+        <div>Recuperado: <strong class="mono">${el.dataset.valor}</strong></div>
+      `;
+      tooltip.classList.remove('hidden');
+    });
+    el.addEventListener('mousemove', e => {
+      const offsetX = e.clientX + 230 > window.innerWidth ? -215 : 14;
+      const offsetY = e.clientY + 95 > window.innerHeight ? -85 : 14;
+      tooltip.style.left = `${e.clientX + offsetX}px`;
+      tooltip.style.top = `${e.clientY + offsetY}px`;
+    });
+    el.addEventListener('mouseleave', () => {
+      tooltip.classList.add('hidden');
+    });
+  });
+
+  // 3. Renderiza o Gráfico Combinado de Barras (Volume) e Linha (% Acumulada)
+  const top3Thresholds = [...hourly]
+    .map(b => b.qtd)
+    .filter(q => q > 0)
+    .sort((a, b) => b - a);
+  const cutoffTop3 = top3Thresholds[2] ?? top3Thresholds[top3Thresholds.length - 1] ?? 1;
+
+  const barColors = hourly.map(b =>
+    b.qtd > 0 && b.qtd >= cutoffTop3
+      ? '#10B981'
+      : 'rgba(124, 58, 237, 0.58)'
+  );
+
+  const maxBarQtd = Math.max(4, ...hourly.map(b => b.qtd));
+
+  if (hourlyChartInstance) hourlyChartInstance.destroy();
+  hourlyChartInstance = new Chart($('hourlyComboChart'), {
+    data: {
+      labels: hourly.map(b => b.label),
+      datasets: [
+        {
+          type: 'bar',
+          label: 'Pagamentos na hora (qtd)',
+          data: hourly.map(b => b.qtd),
+          backgroundColor: barColors,
+          borderRadius: 5,
+          yAxisID: 'yQtd',
+          order: 2
+        },
+        {
+          type: 'line',
+          label: '% Acumulado no Dia',
+          data: hourly.map(b => b.pctAcumulado),
+          borderColor: '#C4B5FD',
+          backgroundColor: 'rgba(196, 181, 253, 0.12)',
+          borderWidth: 2.5,
+          pointRadius: 3.5,
+          pointHoverRadius: 6,
+          pointBackgroundColor: '#8B5CF6',
+          fill: true,
+          tension: 0.28,
+          yAxisID: 'yPct',
+          order: 1
+        }
+      ]
+    },
+    options: {
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#D1D5DB' } },
+        tooltip: {
+          callbacks: {
+            afterBody: ctx => {
+              const idx = ctx[0]?.dataIndex ?? 0;
+              const b = hourly[idx];
+              if (!b) return '';
+              const valFmt = Number(b.valor || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+              return [
+                `Participação da hora: ${b.pctTotal}%`,
+                `Receita na faixa: ${valFmt}`
+              ];
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          ticks: { color: '#9CA3AF' },
+          grid: { color: 'rgba(255,255,255,0.04)' }
+        },
+        yQtd: {
+          type: 'linear',
+          position: 'left',
+          beginAtZero: true,
+          suggestedMax: Math.ceil(maxBarQtd * 1.25),
+          ticks: { color: '#34D399', precision: 0 },
+          grid: { color: 'rgba(255,255,255,0.05)' },
+          title: { display: true, text: 'Pagamentos / hora', color: '#34D399', font: { size: 11 } }
+        },
+        yPct: {
+          type: 'linear',
+          position: 'right',
+          min: 0,
+          max: 100,
+          ticks: { color: '#C4B5FD', callback: v => `${v}%` },
+          grid: { drawOnChartArea: false },
+          title: { display: true, text: '% Acumulado', color: '#C4B5FD', font: { size: 11 } }
+        }
+      }
+    }
+  });
+}
+
 function renderDashboard(data) {
+  lastDashboardDataCache = data;
   const k = data.kpis || {};
   const cobrados = k.total_clientes_cobrados ?? k.total_enviados ?? 0;
   const totalDisparos = k.total_enviados ?? cobrados;
@@ -1241,6 +1651,8 @@ function renderDashboard(data) {
   $('topErrorsList').innerHTML = (data.topErrors && data.topErrors.length)
     ? data.topErrors.map(e => `<li><span class="error-text">${escapeHtml(e.motivo)}</span><strong class="mono">${e.qtd}</strong></li>`).join('')
     : '<li class="sub">Nenhum erro registrado neste período.</li>';
+
+    renderPaymentHeatmapAndHourlyChart(data);
 }
 
 $('dashboardBatchFilter').addEventListener('change', e => {
@@ -1255,10 +1667,8 @@ $('dashboardBatchFilter').addEventListener('change', e => {
 });
 
 $('btnSyncPayments').addEventListener('click', async () => {
-  const btn = $('btnSyncPayments');
-  btn.disabled = true;
-  btn.textContent = 'Verificando...';
-  updateSyncProgressBars({ running: true, current: 0, total: 0, percent: 5, novosRecuperados: 0 });
+  setSyncButtonsDisabled(true);
+  updateSyncProgressBars({ running: true, current: 0, total: 0, percent: 2, novosRecuperados: 0 });
   try {
     const res = await fetch('/api/dashboard/sync-payments', {
       method: 'POST',
@@ -1267,19 +1677,16 @@ $('btnSyncPayments').addEventListener('click', async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar pagamentos.');
-    updateSyncProgressBars({ running: false });
-    showToast(
-      `Verificação concluída: ${data.verificados} faturas checadas • ${data.novosPagos} novos pagos • ${data.novosRecuperados} recuperados.`,
-      'success',
-      6000
-    );
-    await loadHistoryAndDashboard();
+    if (!data.started) {
+      setSyncButtonsDisabled(false);
+      updateSyncProgressBars({ running: false });
+      return showToast('Nenhuma fatura pendente para verificar.', 'info');
+    }
+    startSyncPolling();
   } catch (err) {
+    setSyncButtonsDisabled(false);
     updateSyncProgressBars({ running: false });
     showToast(err.message, 'error');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Verificar Pagamentos';
   }
 });
 
