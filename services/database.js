@@ -334,17 +334,18 @@ function isSameMonthBR(dateStr) {
 }
 
 async function findLastSentByPhone(telefone, dialogId = null, idCadastro = null) {
+  if (!dialogId) return null;
   if (pool) {
     const res = await pool.query(
       `SELECT * FROM dispatch_logs
        WHERE telefone = $1
          AND (status = 'enviado' OR status IS NULL)
-         AND ($2::varchar IS NULL OR dialog_id = $2)
+         AND dialog_id = $2
          AND ($3::varchar IS NULL OR id_cadastro = $3)
          AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
              DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')
        ORDER BY enviado_em DESC LIMIT 1`,
-      [telefone, dialogId || null, idCadastro ? String(idCadastro) : null]
+      [telefone, String(dialogId), idCadastro ? String(idCadastro) : null]
     );
     return res.rows[0] || null;
   }
@@ -352,7 +353,7 @@ async function findLastSentByPhone(telefone, dialogId = null, idCadastro = null)
     l =>
       l.telefone === telefone &&
       (!l.status || l.status === 'enviado') &&
-      (!dialogId || l.dialog_id === dialogId) &&
+      l.dialog_id === String(dialogId) &&
       (!idCadastro || String(l.id_cadastro) === String(idCadastro)) &&
       isSameMonthBR(l.enviado_em)
   );
@@ -360,7 +361,7 @@ async function findLastSentByPhone(telefone, dialogId = null, idCadastro = null)
 }
 
 async function getSentKeysSet(items, dialogId = null) {
-  if (!items || !items.length) return new Set();
+  if (!items || !items.length || !dialogId) return new Set();
   const telefones = [...new Set(items.map(i => i.telefone).filter(Boolean))];
   if (!telefones.length) return new Set();
 
@@ -370,10 +371,10 @@ async function getSentKeysSet(items, dialogId = null) {
        FROM dispatch_logs
        WHERE telefone = ANY($1::varchar[])
          AND (status = 'enviado' OR status IS NULL)
-         AND ($2::varchar IS NULL OR dialog_id = $2)
+         AND dialog_id = $2
          AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
              DATE_TRUNC('month', NOW() AT TIME ZONE 'America/Sao_Paulo')`,
-      [telefones, dialogId || null]
+      [telefones, String(dialogId)]
     );
     return new Set(res.rows.map(r => `${r.telefone}|${r.id_cadastro}`));
   }
@@ -384,7 +385,7 @@ async function getSentKeysSet(items, dialogId = null) {
     if (
       alvo.has(l.telefone) &&
       (!l.status || l.status === 'enviado') &&
-      (!dialogId || l.dialog_id === dialogId) &&
+      l.dialog_id === String(dialogId) &&
       isSameMonthBR(l.enviado_em)
     ) {
       set.add(`${l.telefone}|${l.id_cadastro || ''}`);

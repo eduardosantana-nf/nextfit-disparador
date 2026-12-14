@@ -308,7 +308,15 @@ function montarPayloadConsulta() {
                     }
                   ],
                   OrderBy: [
-                    { Direction: 2, Expression: { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'status' } } }
+                    {
+                      Direction: 1,
+                      Expression: {
+                        Column: {
+                          Expression: { SourceRef: { Source: 'c' } },
+                          Property: 'Previsão de Cancelamento'
+                        }
+                      }
+                    }
                   ]
                 },
                 Binding: {

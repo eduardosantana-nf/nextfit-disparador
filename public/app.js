@@ -567,18 +567,20 @@ function render() {
     let statusText = '';
     let actions = '';
     const pulados = s.puladosJaEnviados > 0 ? ` • ${s.puladosJaEnviados} já enviados pulados` : '';
+    const prontos = typeof s.readyCount === 'number' ? s.readyCount : s.total;
+    const badgeQtd = s.status === 'aguardando_aprovacao' ? prontos : s.total;
 
     if (s.status === 'preparando') {
       statusText = `Gerando links (${s.preparedCount}/${s.total})${pulados}`;
       actions = `<button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Cancelar</button>`;
     } else if (s.status === 'aguardando_aprovacao') {
-      statusText = `Lote pronto (${s.total})${pulados}`;
+      statusText = `Lote pronto: ${prontos} para disparo (de ${s.total} lidos)${pulados}`;
       actions = `
         <div class="sheet-card-actions">
           <button class="btn-approve" onclick="approveSheet('${s.id}')">Aprovar e Disparar</button>
           <button class="btn-sm btn-danger" onclick="discardSheet('${s.id}')">Descartar</button>
         </div>`;
-    } else if (s.status === 'aprovada') statusText = 'Aprovada — Na fila';
+    } else if (s.status === 'aprovada') statusText = `Aprovada (${prontos}) — Na fila`;
     else if (s.status === 'disparando') statusText = 'Disparando agora...';
     else if (s.status === 'concluida') statusText = `Concluída${pulados}`;
     else statusText = 'Cancelada';
@@ -587,7 +589,7 @@ function render() {
       <li class="sheet-card">
         <div class="sheet-card-top">
           <strong>${s.fileName}</strong>
-          <span class="mono">${s.total}</span>
+          <span class="mono">${badgeQtd}</span>
         </div>
         <div class="sheet-card-status">${statusText}</div>
         ${actions}

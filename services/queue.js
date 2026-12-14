@@ -41,6 +41,7 @@ function getSnapshot() {
       id: s.id,
       fileName: s.fileName,
       total: s.total,
+      readyCount: state.items.filter(i => i.sheetId === s.id && i.status === 'na_fila').length,
       puladosJaEnviados: s.puladosJaEnviados || 0,
       preparedCount: s.preparedCount,
       status: s.status,
@@ -243,7 +244,7 @@ async function prepareSheet(sheet) {
         item.chatUrl = existing.chat_id
           ? `https://s22.chatguru.app/chats#${existing.chat_id}`
           : 'https://s22.chatguru.app/chats';
-        item.erro = `Template já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
+        item.erro = `Template "${item.dialogLabel}" já disparado em ${new Date(existing.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`;
 
         await db.saveLog({
           telefone: item.telefone,
@@ -251,6 +252,7 @@ async function prepareSheet(sheet) {
           nome_fantasia: item.nomeFantasia,
           id_cadastro: item.idCadastro,
           valor: item.valor,
+          dialog_id: item.dialogId,
           chat_id: item.chatId,
           status: 'duplicado',
           erro: item.erro,
