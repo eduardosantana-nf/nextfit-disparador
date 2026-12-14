@@ -14,6 +14,7 @@ const PBI_CONFIG = {
   reportId: process.env.POWERBI_REPORT_ID || '1b0d9151-c6a9-4187-aa43-af63fc9955f5',
   datasetId: process.env.POWERBI_DATASET_ID || 'b24c679f-9f80-4e0c-83c3-740b143a1491',
   visualId: process.env.POWERBI_VISUAL_ID || '4a9ecbeb8ea038ee3356',
+  visualIdCancelados: process.env.POWERBI_VISUAL_ID_CANCELADOS || 'cd8db8dc22a9b008723c',
   modelId: Number(process.env.POWERBI_MODEL_ID || 5485333),
   wabiBaseUrl: process.env.POWERBI_WABI_URL || 'https://wabi-brazil-south-b-primary-redirect.analysis.windows.net',
   qesQueryUrl: process.env.POWERBI_QES_URL || 'https://pbipbras1-brazilsouth.pbidedicated.windows.net/webapi/capacities/35002011-1757-4452-BD1D-4720F6123619/workloads/QES/QueryExecutionService/automatic/public/query'
@@ -248,7 +249,111 @@ function encontrarMwcToken(obj) {
   return null;
 }
 
-function montarPayloadConsulta() {
+function montarPayloadConsulta(filtroStatus = 'cancelados_mes') {
+  if (filtroStatus === 'cancelado') {
+    return {
+      version: '1.0.0',
+      queries: [
+        {
+          Query: {
+            Commands: [
+              {
+                SemanticQueryDataShapeCommand: {
+                  Query: {
+                    Version: 2,
+                    From: [
+                      { Name: 'v', Entity: 'CSM', Type: 0 },
+                      { Name: 'v1', Entity: 'CLIENTES', Type: 0 },
+                      { Name: 'h', Entity: 'HISTORICO', Type: 0 },
+                      { Name: 'o', Entity: 'OPERACAO_ETAPAS', Type: 0 },
+                      { Name: 'o1', Entity: 'OPERACAO_APOIO', Type: 0 },
+                      { Name: 'e', Entity: 'ETAPAS', Type: 0 }
+                    ],
+                    Select: [
+                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'Dias Sem Acesso' }, Name: 'Sum(v_clientes.Dias Sem Acesso)', NativeReferenceName: 'Dias Sem Acesso' },
+                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'qtde_alunos_ativos' }, Name: 'Sum(v_clientes.qtde_alunos_ativos)', NativeReferenceName: 'Qtde. de Alunos Ativos' },
+                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'Previsão de Cancelamento' }, Name: 'v_clientes.Previsão de Cancelamento', NativeReferenceName: 'Previsão de Cancelamento' },
+                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'forma_pagamento' }, Name: 'v_clientes.forma_pagamento', NativeReferenceName: 'Pagamento' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'auxilio' }, Name: 'v_csm.auxilio', NativeReferenceName: 'Auxílio Comercial' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'STATUSRET' }, Name: 'v_csm.STATUSRET', NativeReferenceName: 'Status' },
+                      { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'HS30DIAS' }, Name: 'HISTORICO.HSRECENTE', NativeReferenceName: 'Health Score' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'idcadastro' }, Name: 'CSM.idcadastro', NativeReferenceName: 'ID Cadastro' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'datasolicitacao' }, Name: 'CSM.datasolicitacao', NativeReferenceName: 'Solicitação Cancelamento' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'link' }, Name: 'CSM.link', NativeReferenceName: 'ADM' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'fidelidade' }, Name: 'CSM.fidelidade', NativeReferenceName: 'Data de Fidelidade' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'datacancelamento' }, Name: 'CSM.datacancelamento', NativeReferenceName: 'Data de Cancelamento' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'descricaomotivocancelamento' }, Name: 'CSM.descricaomotivocancelamento', NativeReferenceName: 'Motivo de Cancelamento' },
+                      { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'qtd_contatos_retencao' } }, Function: 0 }, Name: 'Sum(CSM.qtd_contatos_retencao)', NativeReferenceName: 'Qtd. Contato' },
+                      { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'qtd_ligacoes_retencao' } }, Function: 0 }, Name: 'Sum(CSM.qtd_ligacoes_retencao)', NativeReferenceName: 'Obs. Ligações' },
+                      { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'o' } }, Property: 'dias_sem_contato' } }, Function: 0 }, Name: 'Sum(OPERACAO_ETAPAS.dias_sem_contato)', NativeReferenceName: 'Dias Sem Contato' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'renovacaoautomatica' }, Name: 'CSM.renovacaoautomatica', NativeReferenceName: 'Renovação Automática' },
+                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'ultimo_agendamento' }, Name: 'CSM.ultimo_agendamento', NativeReferenceName: 'Ultimo Agendamento' },
+                      { Column: { Expression: { SourceRef: { Source: 'o' } }, Property: 'flag_renovacao' }, Name: 'Sum(OPERACAO_ETAPAS.flag_renovacao)', NativeReferenceName: 'Fase de Renovação' },
+                      { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'COR_DIAS_DTFIDELIDADE' }, Name: 'HISTORICO.COR_DIAS_DTFIDELIDADE' },
+                      { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'COR_DIAS_DTFATURA' }, Name: 'HISTORICO.COR_DIAS_DTFATURA' },
+                      { Measure: { Expression: { SourceRef: { Source: 'o1' } }, Property: 'DICT RETENCAO PZ' }, Name: 'OPERACAO_APOIO.DICT RETENCAO PZ' }
+                    ],
+                    Where: [
+                      {
+                        Condition: {
+                          In: {
+                            Expressions: [{ Column: { Expression: { SourceRef: { Source: 'e' } }, Property: 'etapas' } }],
+                            Values: [[{ Literal: { Value: "'CANCELADOS MES'" } }]]
+                          }
+                        }
+                      },
+                      {
+                        Condition: {
+                          In: {
+                            Expressions: [{ Column: { Expression: { SourceRef: { Source: 'e' } }, Property: 'squads' } }],
+                            Values: [[{ Literal: { Value: "'Retenção'" } }]]
+                          }
+                        }
+                      }
+                    ],
+                    OrderBy: [
+                      { Direction: 1, Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'idcadastro' } } }
+                    ]
+                  },
+                  Binding: {
+                    Primary: {
+                      Groupings: [{ Projections: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] }]
+                    },
+                    DataReduction: {
+                      DataVolume: 4,
+                      Primary: { Window: { Count: 30000 } }
+                    },
+                    SuppressedJoinPredicates: [19, 20, 21],
+                    Version: 1
+                  },
+                  ExecutionMetricsKind: 1
+                }
+              }
+            ]
+          },
+          QueryId: crypto.randomUUID(),
+          ApplicationContext: {
+            DatasetId: PBI_CONFIG.datasetId,
+            Sources: [
+              {
+                ReportId: PBI_CONFIG.reportId,
+                VisualId: PBI_CONFIG.visualIdCancelados,
+                HostProperties: {
+                  ConsumptionMethod: 'Power BI Web App',
+                  UserSession: crypto.randomUUID()
+                }
+              }
+            ]
+          }
+        }
+      ],
+      cancelQueries: [],
+      modelId: PBI_CONFIG.modelId,
+      userPreferredLocale: 'pt-BR',
+      allowLongRunningQueries: true
+    };
+  }
+
   return {
     version: '1.0.0',
     queries: [
@@ -357,12 +462,7 @@ function montarPayloadConsulta() {
   };
 }
 
-function temBit(mask, bitIndex) {
-  if (!mask) return false;
-  return Math.floor(mask / Math.pow(2, bitIndex)) % 2 === 1;
-}
-
-function decodificarDsrParaLinhas(queryResponse) {
+function decodificarDsrParaLinhas(queryResponse, filtroStatus = 'cancelados_mes') {
   const resultData = queryResponse?.results?.[0]?.result?.data;
   if (!resultData) {
     const errMsg = queryResponse?.results?.[0]?.result?.error?.message;
@@ -432,14 +532,28 @@ function decodificarDsrParaLinhas(queryResponse) {
       const idCadastro = String(rowObj['CSM.idcadastro'] ?? '').trim();
       if (!idCadastro) continue;
 
+      const isCanceladosTable = filtroStatus === 'cancelado';
+      const statusRaw = String(
+        rowObj['CLIENTES.status'] ??
+        (isCanceladosTable ? 'Cancelado' : rowObj['v_csm.STATUSRET']) ??
+        ''
+      ).trim();
+
+      const previsaoCanc =
+        rowObj['CLIENTES.Previsão de Cancelamento'] ||
+        rowObj['v_clientes.Previsão de Cancelamento'] ||
+        rowObj['CSM.datacancelamento'] ||
+        '';
+
       linhas.push({
         Idcadastro: idCadastro,
         'Nome Fantasia': String(rowObj['CLIENTES.nome_fantasia'] ?? '').trim(),
-        Status: String(rowObj['CLIENTES.status'] ?? '').trim(),
-        'Previsão de Cancelamento': rowObj['CLIENTES.Previsão de Cancelamento'] || '',
+        Status: statusRaw,
+        'Previsão de Cancelamento': previsaoCanc,
         'Último Agendamento': rowObj['CSM.ultimo_agendamento'] || '',
         Link: String(rowObj['CSM.link'] ?? '').trim(),
-        fromPowerBi: true
+        fromPowerBi: true,
+        biQueryType: isCanceladosTable ? 'cancelados_mes' : 'cancel_futuro'
       });
     }
   }
@@ -447,12 +561,11 @@ function decodificarDsrParaLinhas(queryResponse) {
   return linhas;
 }
 
-async function buscarClientesBI({ filtroStatus = 'todos' } = {}, retry = true) {
+async function buscarClientesBI({ filtroStatus = 'cancelados_mes' } = {}, retry = true) {
   const token = await getValidToken();
   const payload = montarPayloadConsulta(filtroStatus);
   const requestId = crypto.randomUUID();
 
-  // 1. Obtém o MWCToken atualizado do relatório para consultar o QES dedicado
   let mwcToken = null;
   try {
     const exploreRes = await fetch(
@@ -480,7 +593,6 @@ async function buscarClientesBI({ filtroStatus = 'todos' } = {}, retry = true) {
     console.warn('[POWERBI] Aviso ao obter MWCToken, tentando endpoint direto:', err.message);
   }
 
-  // 2. Executa a query na tabela do relatório
   const queryUrl = mwcToken
     ? PBI_CONFIG.qesQueryUrl
     : `${PBI_CONFIG.wabiBaseUrl}/public/reports/querydata?synchronous=true`;
@@ -510,7 +622,12 @@ async function buscarClientesBI({ filtroStatus = 'todos' } = {}, retry = true) {
     throw new Error(queryJson?.error?.message || `Erro ao consultar Power BI (HTTP ${queryRes.status})`);
   }
 
-  return decodificarDsrParaLinhas(queryJson);
+  return decodificarDsrParaLinhas(queryJson, filtroStatus);
+}
+
+function temBit(mask, bitIndex) {
+  if (!mask) return false;
+  return Math.floor(mask / Math.pow(2, bitIndex)) % 2 === 1;
 }
 
 module.exports = {

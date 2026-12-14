@@ -111,7 +111,20 @@ app.post('/api/powerbi/sync', async (req, res) => {
     const rows = aplicarFiltrosPlanilha(rawRows, req.body);
 
     if (!rows.length) {
-      return res.status(400).json({ error: 'Nenhum cliente do Power BI atende aos filtros selecionados.' });
+      if (!rawRows.length) {
+        return res.status(400).json({
+          error: 'O Power BI retornou 0 registros nessa consulta (verifique se a conexão com o BI está ativa).'
+        });
+      }
+      const porStatus = rawRows.reduce((acc, r) => {
+        const st = r.Status || 'Sem status';
+        acc[st] = (acc[st] || 0) + 1;
+        return acc;
+      }, {});
+      const resumoStatus = Object.entries(porStatus).map(([k, v]) => `${k}: ${v}`).join(', ');
+      return res.status(400).json({
+        error: `O BI retornou ${rawRows.length} registros (${resumoStatus}), mas 0 restaram para os filtros selecionados.`
+      });
     }
 
     const result = await queue.enqueueSheet(nomeLote, rows, {
