@@ -48,7 +48,15 @@ const DIALOG_CATALOG = [
   { id: '6ac7a9f6f82681ddc2797c4b', code: 'm19_cancelado_33dias', label: 'm19_cancelado_33dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
   { id: '6ac7aa1ee7e13defda18d991', code: 'm20_cancelado_36dias', label: 'm20_cancelado_36dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
   { id: '6ac7aac676b244e72033e159', code: 'm21_cancelado_39dias', label: 'm21_cancelado_39dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
-  { id: '6ac7aafd78b8e45dbebe1781', code: 'm22_cancelado_40dias', label: 'm22_cancelado_40dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO }
+  { id: '6ac7aafd78b8e45dbebe1781', code: 'm22_cancelado_40dias', label: 'm22_cancelado_40dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },
+  {
+    id: '6af31f6dd861ae6b8b743bb6',
+    code: 'm26_cancelado_debito_multa',
+    label: 'm26_cancelado_debito_multa (Cancelado)',
+    categoria: 'cancelado',
+    filtroSugerido: '',
+    previewTemplate: PREVIEW_CANCELADO
+  }
 ];
 
 function selecionarDialogo(dialogIdOuCodigo) {
