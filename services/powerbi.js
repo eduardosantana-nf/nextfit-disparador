@@ -853,5 +853,6 @@ module.exports = {
   iniciarDeviceLogin,
   logoutPowerBi,
   getAuthStatus,
-  buscarClientesBI
+  buscarClientesBI,
+  buscarMetricasDesempenhoBI
 };
