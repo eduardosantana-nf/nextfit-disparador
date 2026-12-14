@@ -201,6 +201,31 @@ async function obterDadosCliente(codigoCadastro) {
   };
 }
 
+function calcularDiasAposVencimento(dataVencimento) {
+  if (!dataVencimento) return '';
+  const str = String(dataVencimento).trim();
+  let ano, mes, dia;
+
+  const iso = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const br = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+
+  if (iso) {
+    [, ano, mes, dia] = iso;
+  } else if (br) {
+    [, dia, mes, ano] = br;
+  } else {
+    return '';
+  }
+
+  const vencMs = Date.UTC(Number(ano), Number(mes) - 1, Number(dia));
+  const hojeStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const [hAno, hMes, hDia] = hojeStr.split('-').map(Number);
+  const hojeMs = Date.UTC(hAno, hMes - 1, hDia);
+
+  const diffDias = Math.max(0, Math.floor((hojeMs - vencMs) / 86400000));
+  return diffDias === 1 ? '1 dia' : `${diffDias} dias`;
+}
+
 async function obterLinkPagamento(codigoCadastro) {
   const token = await getValidToken();
 
@@ -276,7 +301,8 @@ async function obterLinkPagamento(codigoCadastro) {
   return {
     link: `https://publico.nextfit.com.br/fatura/pix/${guid}/false`,
     faturaId: faturaAberta.Id,
-    valorApi: faturaAberta.ValorTotal
+    valorApi: faturaAberta.ValorTotal,
+    diasAposVencimento: calcularDiasAposVencimento(faturaAberta.DataVencimento)
   };
 }
 

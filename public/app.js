@@ -670,6 +670,7 @@ function renderReviewPanel() {
   $('previewFieldsBox').innerHTML = `
     <div><span class="sub">Template ID:</span> <span class="mono">${escapeHtml(pendingSheet.dialogLabel)}</span></div>
     <div><span class="sub">Valor_da_fatura_em_aberto:</span> <strong class="mono">R$ ${escapeHtml(itemAtual.valor || '0,00')}</strong></div>
+    <div><span class="sub">dias_apos_vencimento:</span> <strong class="mono" style="color:#93C5FD;">${escapeHtml(itemAtual.diasAposVencimento || '—')}</strong></div>
     <div><span class="sub">valor_multa_retencao:</span> <strong class="mono" style="color:#FBBF24;">R$ ${escapeHtml(itemAtual.valorMulta || 'calculando...')}</strong></div>
     <div><span class="sub">data_cancelamento_automatico:</span> <strong class="mono">${escapeHtml(itemAtual.dataMulta || 'Não informada')}</strong></div>
     <div><span class="sub">link_pagamento_retencao:</span> <span class="mono" style="font-size:11px; color:#6EE7B7;">${escapeHtml(itemAtual.linkPagamento || 'Gerando...')}</span></div>
