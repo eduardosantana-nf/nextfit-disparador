@@ -651,8 +651,7 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
                valor_recuperado = GREATEST(COALESCE(valor_recuperado, 0), $2),
                detectado_em = COALESCE(detectado_em, NOW())
            WHERE fatura_id = $3
-             AND (status = 'enviado' OR status IS NULL)
-             AND (pago IS NULL OR pago = FALSE)`,
+             AND (status = 'enviado' OR status IS NULL)`,
           [dataPagamento || null, valorRecuperado || 0, row.fatura_id]
         );
       }
@@ -667,8 +666,7 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
            WHERE id_cadastro = $3
              AND DATE_TRUNC('month', enviado_em AT TIME ZONE 'America/Sao_Paulo') =
                  DATE_TRUNC('month', $4::timestamptz AT TIME ZONE 'America/Sao_Paulo')
-             AND (status = 'enviado' OR status IS NULL)
-             AND (pago IS NULL OR pago = FALSE)`,
+             AND (status = 'enviado' OR status IS NULL)`,
           [dataPagamento || null, valorRecuperado || 0, row.id_cadastro, row.enviado_em]
         );
       }

@@ -452,11 +452,18 @@ window.openCohortDetail = async cohortId => {
    PROGRESSO DE SINCRONIZAÇÃO (PAGAMENTOS & TAGS)
    ============================================================================ */
 
+let syncHideTimer = null;
+
 function updateSyncProgressBars(p) {
   const boxes = [
     { box: $('syncProgressBox'), label: $('syncProgressLabel'), pct: $('syncProgressPct'), fill: $('syncProgressFill') },
     { box: $('cohortSyncProgressBox'), label: $('cohortSyncProgressLabel'), pct: $('cohortSyncProgressPct'), fill: $('cohortSyncProgressFill') }
   ];
+
+  if (p.running && syncHideTimer) {
+    clearTimeout(syncHideTimer);
+    syncHideTimer = null;
+  }
 
   for (const item of boxes) {
     if (!item.box) continue;
@@ -464,6 +471,7 @@ function updateSyncProgressBars(p) {
       item.box.classList.remove('hidden');
       item.fill.style.width = `${p.percent || 0}%`;
       item.pct.textContent = `${p.percent || 0}%`;
+
       if (p.mode === 'tags') {
         item.label.textContent = p.total > 0
           ? `Aplicando tags no ChatGuru: ${p.current} de ${p.total} contatos... (${p.pagosAtualizados || 0} Pago • ${p.inadimplentesAtualizados || 0} Inadimplente)`
@@ -471,14 +479,30 @@ function updateSyncProgressBars(p) {
       } else if (p.mode === 'recalibrate') {
         item.label.textContent = p.total > 0
           ? `Recalibrando horários reais: ${p.current} de ${p.total} pagamentos... (${p.novosPagos || 0} atualizados)`
-          : 'Consultando DataAlteracao na Next Fit...';
+          : 'Consultando horário real das transações na Next Fit...';
+      } else {
+        item.label.textContent = p.total > 0
+          ? `Verificando ${p.current} de ${p.total} faturas em aberto... (${p.novosRecuperados || 0} pagas)`
+          : 'Consultando faturas em aberto na Next Fit...';
       }
     } else {
       item.fill.style.width = '100%';
       item.pct.textContent = '100%';
-      item.label.textContent = 'Verificação concluída!';
-      setTimeout(() => item.box.classList.add('hidden'), 1400);
+      item.label.textContent = p.mode === 'recalibrate'
+        ? 'Recalibração concluída!'
+        : p.mode === 'tags'
+          ? 'Tags sincronizadas!'
+          : 'Verificação concluída!';
     }
+  }
+
+  if (!p.running) {
+    syncHideTimer = setTimeout(() => {
+      for (const item of boxes) {
+        if (item.box) item.box.classList.add('hidden');
+      }
+      syncHideTimer = null;
+    }, 1400);
   }
 }
 
@@ -489,6 +513,8 @@ function setSyncButtonsDisabled(disabled) {
   const b1 = $('btnSyncPayments');
   const b2 = $('btnSyncCohortBatch');
   const b3 = $('btnSyncTagsRetroactive');
+  const b4 = $('btnRecalibrateTimes');
+
   if (b1) {
     b1.disabled = disabled;
     b1.textContent = disabled ? 'Verificando...' : 'Verificar Pagamentos';
@@ -501,6 +527,10 @@ function setSyncButtonsDisabled(disabled) {
     b3.disabled = disabled;
     b3.textContent = disabled ? 'Sincronizando...' : 'Sincronizar Tags';
   }
+  if (b4) {
+    b4.disabled = disabled;
+    b4.textContent = disabled ? 'Recalibrando...' : 'Recalibrar Horários';
+  }
 }
 
 async function handleSyncFinished(p) {
@@ -508,7 +538,7 @@ async function handleSyncFinished(p) {
   if (p.finishedAt) lastSyncFinishedAt = p.finishedAt;
 
   setSyncButtonsDisabled(false);
-  updateSyncProgressBars({ running: false });
+  updateSyncProgressBars({ running: false, mode: p.mode });
 
   if (p.mode === 'tags') {
     showToast(
@@ -518,7 +548,7 @@ async function handleSyncFinished(p) {
     );
   } else if (p.mode === 'recalibrate') {
     showToast(
-      `Horários recalibrados! ${p.novosPagos} pagamentos atualizados com a hora exata da Next Fit.`,
+      `Horários recalibrados! ${p.novosPagos} pagamentos atualizados com a hora exata da transação.`,
       'success',
       6000
     );
@@ -530,6 +560,8 @@ async function handleSyncFinished(p) {
       'success',
       6000
     );
+    await loadHistoryAndDashboard();
+    if (currentSection === 'cohort') await loadCohortData();
   }
 }
 
