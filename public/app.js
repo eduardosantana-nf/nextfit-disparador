@@ -1728,8 +1728,65 @@ function renderPaymentHeatmapAndHourlyChart(data) {
 const DOW_NOMES = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
 const DOW_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
+function buildDailyPaymentsFallback() {
+  const validLogs = dbHistory.filter(item => {
+    if (item.status !== 'enviado') return false;
+    if (currentPeriod === 'day') {
+      const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const diaItem = item.ultimoEnvio
+        ? new Date(item.ultimoEnvio).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+        : '';
+      if (diaItem !== hojeSP) return false;
+    } else if (currentPeriod === 'week') {
+      const ts = item.ultimoEnvio ? new Date(item.ultimoEnvio).getTime() : 0;
+      if (Date.now() - ts > 7 * 24 * 60 * 60 * 1000) return false;
+    }
+    return true;
+  });
+
+  const pagos = agruparClientesCobrados(validLogs).filter(c => c.pago);
+  const byDay = new Map();
+
+  for (const p of pagos) {
+    let isoDate = '';
+    if (p.dataPagamento) {
+      const utc = getTimeParts(p.dataPagamento, 'UTC');
+      const br = getTimeParts(p.dataPagamento, 'America/Sao_Paulo');
+      const isUtcMid = utc.hour === '00' && utc.minute === '00' && utc.second === '00';
+      isoDate = isUtcMid ? `${utc.year}-${utc.month}-${utc.day}` : `${br.year}-${br.month}-${br.day}`;
+    } else if (p.detectadoEm || p.ultimoEnvio) {
+      const br = getTimeParts(p.detectadoEm || p.ultimoEnvio, 'America/Sao_Paulo');
+      isoDate = `${br.year}-${br.month}-${br.day}`;
+    }
+    if (!isoDate) continue;
+
+    const [y, m, d] = isoDate.split('-');
+    const dow = new Date(`${isoDate}T12:00:00Z`).getUTCDay();
+    const valorNum = parseFloat(String(p.valor || '0').replace(/\./g, '').replace(',', '.')) || 0;
+
+    const cur = byDay.get(isoDate) || {
+      dia: `${d}/${m}`,
+      data_completa: `${d}/${m}/${y}`,
+      data_ord: isoDate,
+      dow,
+      qtd: 0,
+      valor: 0
+    };
+    cur.qtd += 1;
+    cur.valor += valorNum;
+    byDay.set(isoDate, cur);
+  }
+
+  return Array.from(byDay.values()).sort((a, b) => a.data_ord.localeCompare(b.data_ord));
+}
+
 function renderDailyPaymentsChart(data) {
-  const rows = Array.isArray(data.dailyPayments) ? data.dailyPayments : [];
+  const canvas = $('dailyPaymentsChart');
+  if (!canvas) return;
+
+  const apiRows = Array.isArray(data?.dailyPayments) ? data.dailyPayments : [];
+  const rows = apiRows.length > 0 ? apiRows : buildDailyPaymentsFallback();
+
   const totalQtd = rows.reduce((s, r) => s + Number(r.qtd || 0), 0);
   const totalVal = rows.reduce((s, r) => s + Number(r.valor || 0), 0);
   const mediaDia = rows.length > 0 ? (totalQtd / rows.length).toFixed(1).replace('.', ',') : '0';
@@ -1744,7 +1801,7 @@ function renderDailyPaymentsChart(data) {
   const maxQtd = Math.max(4, ...rows.map(r => Number(r.qtd || 0)));
 
   if (dailyPaymentsChartInstance) dailyPaymentsChartInstance.destroy();
-  dailyPaymentsChartInstance = new Chart($('dailyPaymentsChart'), {
+  dailyPaymentsChartInstance = new Chart(canvas, {
     data: {
       labels: rows.map(r => `${r.dia} (${DOW_CURTOS[Number(r.dow)] || ''})`),
       datasets: [
@@ -2106,7 +2163,8 @@ function renderDashboard(data) {
     ? data.topErrors.map(e => `<li><span class="error-text">${escapeHtml(e.motivo)}</span><strong class="mono">${e.qtd}</strong></li>`).join('')
     : '<li class="sub">Nenhum erro registrado neste período.</li>';
 
-    renderPaymentHeatmapAndHourlyChart(data);
+  renderPaymentHeatmapAndHourlyChart(data);
+  renderDailyPaymentsChart(data);
 }
 
 $('dashboardBatchFilter').addEventListener('change', e => {
