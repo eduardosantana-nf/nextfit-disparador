@@ -581,14 +581,6 @@ async function getPaidRecordsToRecalibrate(month = null) {
          AND id_cadastro IS NOT NULL
          AND id_cadastro <> ''
          AND ($1::varchar IS NULL OR TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1)
-         AND (
-           data_pagamento IS NULL
-           OR (
-             EXTRACT(MINUTE FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) = 0
-             AND EXTRACT(SECOND FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) = 0
-             AND EXTRACT(HOUR FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) IN (0, 21)
-           )
-         )
      )
      SELECT
        MAX(id) AS id,

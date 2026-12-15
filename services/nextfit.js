@@ -364,6 +364,129 @@ function resolverTimestampPagamento(fatura) {
   return dtPag.toISOString();
 }
 
+async function obterDataEfetivacaoTransacao(codigoFatura) {
+  if (!codigoFatura) return null;
+  const token = await getValidToken();
+
+  const filter = JSON.stringify([
+    { property: 'CodigoCadastroFatura', operator: 'equal', value: Number(codigoFatura) || String(codigoFatura), and: false }
+  ]);
+  const sort = JSON.stringify([
+    { property: 'DataCriacao', direction: 'desc', format: 'DD/MM/YYYY' }
+  ]);
+
+  const url = `${BASE_URL}/CadastroFaturaTransacao?filter=${encodeURIComponent(filter)}&limit=50&page=1&sort=${encodeURIComponent(sort)}`;
+
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      ...NEXTFIT_HEADERS
+    }
+  });
+
+  if (res.status === 401) {
+    await refreshAccessToken();
+    return obterDataEfetivacaoTransacao(codigoFatura);
+  }
+
+  if (!res.ok) return null;
+
+  const data = await res.json().catch(() => ({}));
+  const transacoes = Array.isArray(data.Content) ? data.Content : [];
+
+  // Prioriza transação efetivada (Status === 3) com DataEfetivacao preenchida
+  const efetivada =
+    transacoes.find(t => t.Status === 3 && t.DataEfetivacao) ||
+    transacoes.find(t => t.DataEfetivacao);
+
+  return efetivada?.DataEfetivacao || null;
+}
+
+async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
+  const token = await getValidToken();
+
+  const filter = JSON.stringify([
+    { property: 'CodigoCadastro', operator: 'equal', value: String(codigoCadastro), and: false }
+  ]);
+  const sort = JSON.stringify([
+    { property: 'MesAno', direction: 'desc', format: 'DD/MM/YYYY' }
+  ]);
+
+  const urlListar = `${BASE_URL}/CadastroFatura/Listar?filter=${encodeURIComponent(filter)}&limit=12&page=1&sort=${encodeURIComponent(sort)}`;
+
+  const res = await fetch(urlListar, {
+    method: 'GET',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Origin': 'https://adm.nextfit.com.br',
+      'Referer': 'https://adm.nextfit.com.br/'
+    }
+  });
+
+  if (res.status === 401) {
+    await refreshAccessToken();
+    return verificarPagamento(codigoCadastro, enviadoEm, faturaId);
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.Success) {
+    throw new Error(data.Message || `HTTP ${res.status} ao consultar faturas do cadastro ${codigoCadastro}`);
+  }
+
+  const faturas = data.Content || [];
+
+  // 1. Verificação cirúrgica pelo ID exato da fatura cobrada
+  if (faturaId) {
+    const faturaAlvo = faturas.find(f => String(f.Id) === String(faturaId));
+    if (faturaAlvo) {
+      if (faturaAlvo.Status === 2) {
+        const dataEfetivacao = await obterDataEfetivacaoTransacao(faturaAlvo.Id).catch(() => null);
+        return {
+          pago: true,
+          recuperado: true,
+          dataPagamento: dataEfetivacao || resolverTimestampPagamento(faturaAlvo),
+          valorRecuperado: Number(faturaAlvo.ValorTotal || faturaAlvo.Valor || 0)
+        };
+      }
+      return { pago: false, recuperado: false };
+    }
+  }
+
+  // 2. Fallback para disparos antigos (sem fatura_id)
+  const diaDisparo = new Date(enviadoEm).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
+  const faturaRecuperada = faturas.find(f => {
+    if (f.Status !== 2 || !f.DataPagamento) return false;
+    const diaPag = String(f.DataPagamento).slice(0, 10);
+    return diaPag >= diaDisparo;
+  });
+
+  if (faturaRecuperada) {
+    const dataEfetivacao = await obterDataEfetivacaoTransacao(faturaRecuperada.Id).catch(() => null);
+    return {
+      pago: true,
+      recuperado: true,
+      dataPagamento: dataEfetivacao || resolverTimestampPagamento(faturaRecuperada),
+      valorRecuperado: Number(faturaRecuperada.ValorTotal || faturaRecuperada.Valor || 0)
+    };
+  }
+
+  const temAberta = faturas.some(f => f.Status === 1);
+  if (!temAberta && faturas.some(f => f.Status === 2)) {
+    const ultimaPaga = faturas.find(f => f.Status === 2);
+    const dataEfetivacao = ultimaPaga ? await obterDataEfetivacaoTransacao(ultimaPaga.Id).catch(() => null) : null;
+    return {
+      pago: true,
+      recuperado: true,
+      dataPagamento: dataEfetivacao || (ultimaPaga ? resolverTimestampPagamento(ultimaPaga) : null),
+      valorRecuperado: Number(ultimaPaga?.ValorTotal || ultimaPaga?.Valor || 0)
+    };
+  }
+
+  return { pago: false, recuperado: false };
+}
+
 async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   const token = await getValidToken();
 
