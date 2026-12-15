@@ -458,7 +458,8 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
 
   try {
     const batchId = req.body?.batchId || null;
-    const pendentes = await db.getPendingPaymentChecks(batchId);
+    const month = req.body?.month || null;
+    const pendentes = await db.getPendingPaymentChecks(batchId, month);
     const total = pendentes.length;
 
     if (total === 0) {

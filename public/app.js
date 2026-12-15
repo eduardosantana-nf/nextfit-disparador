@@ -1681,7 +1681,10 @@ $('btnSyncPayments').addEventListener('click', async () => {
     const res = await fetch('/api/dashboard/sync-payments', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ batchId: currentBatchFilter || null })
+      body: JSON.stringify({
+        batchId: currentBatchFilter || null,
+        month: currentMonthFilter || null
+      })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erro ao verificar pagamentos.');

@@ -35,6 +35,7 @@ const TEMPLATE_NAME_SQL = `
     WHEN '6ac7a14363a379f152785e0e' THEN 'm14_bloqueado_26dias'
     WHEN '6ac7a37b7906ec5665591853' THEN 'm15_bloqueado_27dias'
     WHEN '6ac7a3f166c0640f48f3bc25' THEN 'm16_bloqueado_29dias'
+    WHEN '6b2138158f31b6589c884327' THEN 'm27_bloqueado_hoje'
     WHEN '6ac7a4394db4a0bd69100382' THEN 'm17_cancelado_30dias'
     WHEN '6ac7a468f96bb337c581c17f' THEN 'm18_cancelado_32dias'
     WHEN '6ac7a9f6f82681ddc2797c4b' THEN 'm19_cancelado_33dias'
@@ -503,8 +504,9 @@ async function saveLog(entry) {
 }
 
 // Busca APENAS disparos com sucesso que ainda NÃO foram marcados como pagos
-async function getPendingPaymentChecks(batchId = null) {
+async function getPendingPaymentChecks(batchId = null, month = null) {
   if (pool) {
+    const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
     const res = await pool.query(
       `WITH com_chave AS (
          SELECT
@@ -521,13 +523,14 @@ async function getPendingPaymentChecks(batchId = null) {
              'legacy_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(dialog_id, 'geral')
            ) AS cohort_id,
            COALESCE(
-             NULLIF(fatura_id, ''),
-             NULLIF(id_cadastro, '') || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM')
-           ) AS chave_fatura
+             NULLIF(NULLIF(TRIM(id_cadastro), ''), '-'),
+             telefone
+           ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura
          FROM dispatch_logs
          WHERE (status = 'enviado' OR status IS NULL)
            AND id_cadastro IS NOT NULL
            AND id_cadastro <> ''
+           AND ($2::varchar IS NULL OR TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $2)
        ),
        faturas_ja_pagas AS (
          SELECT DISTINCT chave_fatura
@@ -548,7 +551,7 @@ async function getPendingPaymentChecks(batchId = null) {
          AND ($1::varchar IS NULL OR c.cohort_id = $1)
        GROUP BY c.chave_fatura
        ORDER BY MAX(c.enviado_em) DESC`,
-      [batchId || null]
+      [batchId || null, validMonth]
     );
     return res.rows;
   }
@@ -613,7 +616,8 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
              AND (pago IS NULL OR pago = FALSE)`,
           [dataPagamento || null, valorRecuperado || 0, row.fatura_id]
         );
-      } else if (row.id_cadastro) {
+      }
+      if (row.id_cadastro) {
         await pool.query(
           `UPDATE dispatch_logs
            SET pago = TRUE,
