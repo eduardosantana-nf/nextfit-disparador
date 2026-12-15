@@ -436,23 +436,6 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
 
   const faturas = data.Content || [];
 
-  // 1. Verificação cirúrgica pelo ID exato da fatura cobrada
-  if (faturaId) {
-    const faturaAlvo = faturas.find(f => String(f.Id) === String(faturaId));
-    if (faturaAlvo) {
-      if (faturaAlvo.Status === 2) {
-        const dataEfetivacao = await obterDataEfetivacaoTransacao(faturaAlvo.Id).catch(() => null);
-        return {
-          pago: true,
-          recuperado: true,
-          dataPagamento: dataEfetivacao || resolverTimestampPagamento(faturaAlvo),
-          valorRecuperado: Number(faturaAlvo.ValorTotal || faturaAlvo.Valor || 0)
-        };
-      }
-      return { pago: false, recuperado: false };
-    }
-  }
-
   // 2. Fallback para disparos antigos (sem fatura_id)
   const diaDisparo = new Date(enviadoEm).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
@@ -503,8 +486,7 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
     method: 'GET',
     headers: {
       'Authorization': `Bearer ${token}`,
-      'Origin': 'https://adm.nextfit.com.br',
-      'Referer': 'https://adm.nextfit.com.br/'
+      ...NEXTFIT_HEADERS
     }
   });
 
@@ -520,23 +502,21 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
 
   const faturas = data.Content || [];
 
-  // 1. Verificação cirúrgica pelo ID exato da fatura cobrada
+  // 1. Verificação pelo ID da fatura cobrada (se já estiver paga)
   if (faturaId) {
     const faturaAlvo = faturas.find(f => String(f.Id) === String(faturaId));
-    if (faturaAlvo) {
-      if (faturaAlvo.Status === 2) {
-        return {
-          pago: true,
-          recuperado: true,
-          dataPagamento: resolverTimestampPagamento(faturaAlvo),
-          valorRecuperado: Number(faturaAlvo.ValorTotal || faturaAlvo.Valor || 0)
-        };
-      }
-      return { pago: false, recuperado: false };
+    if (faturaAlvo && faturaAlvo.Status === 2) {
+      const dataEfetivacao = await obterDataEfetivacaoTransacao(faturaAlvo.Id).catch(() => null);
+      return {
+        pago: true,
+        recuperado: true,
+        dataPagamento: dataEfetivacao || resolverTimestampPagamento(faturaAlvo),
+        valorRecuperado: Number(faturaAlvo.ValorTotal || faturaAlvo.Valor || 0)
+      };
     }
   }
 
-  // 2. Fallback para disparos antigos (sem fatura_id)
+  // 2. Busca qualquer fatura paga a partir do dia do primeiro disparo do mês (ex: 598255)
   const diaDisparo = new Date(enviadoEm).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
   const faturaRecuperada = faturas.find(f => {
@@ -546,10 +526,11 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   });
 
   if (faturaRecuperada) {
+    const dataEfetivacao = await obterDataEfetivacaoTransacao(faturaRecuperada.Id).catch(() => null);
     return {
       pago: true,
       recuperado: true,
-      dataPagamento: resolverTimestampPagamento(faturaRecuperada),
+      dataPagamento: dataEfetivacao || resolverTimestampPagamento(faturaRecuperada),
       valorRecuperado: Number(faturaRecuperada.ValorTotal || faturaRecuperada.Valor || 0)
     };
   }
@@ -557,10 +538,11 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   const temAberta = faturas.some(f => f.Status === 1);
   if (!temAberta && faturas.some(f => f.Status === 2)) {
     const ultimaPaga = faturas.find(f => f.Status === 2);
+    const dataEfetivacao = ultimaPaga ? await obterDataEfetivacaoTransacao(ultimaPaga.Id).catch(() => null) : null;
     return {
       pago: true,
       recuperado: true,
-      dataPagamento: ultimaPaga ? resolverTimestampPagamento(ultimaPaga) : null,
+      dataPagamento: dataEfetivacao || (ultimaPaga ? resolverTimestampPagamento(ultimaPaga) : null),
       valorRecuperado: Number(ultimaPaga?.ValorTotal || ultimaPaga?.Valor || 0)
     };
   }
