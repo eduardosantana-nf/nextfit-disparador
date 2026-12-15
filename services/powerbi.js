@@ -34,7 +34,6 @@ let pbiState = {
 };
 
 let activePollTimer = null;
-
 let cachedDesempenhoReportId = PBI_CONFIG.desempenhoReportId || null;
 
 async function obterMwcTokenDesempenho(token) {
@@ -467,220 +466,52 @@ function encontrarMwcToken(obj) {
   return null;
 }
 
-function montarPayloadConsulta(filtroStatus = 'cancelados_mes') {
-  if (filtroStatus === 'cancelado') {
-    return {
-      version: '1.0.0',
-      queries: [
-        {
-          Query: {
-            Commands: [
-              {
-                SemanticQueryDataShapeCommand: {
-                  Query: {
-                    Version: 2,
-                    From: [
-                      { Name: 'v', Entity: 'CSM', Type: 0 },
-                      { Name: 'v1', Entity: 'CLIENTES', Type: 0 },
-                      { Name: 'h', Entity: 'HISTORICO', Type: 0 },
-                      { Name: 'o', Entity: 'OPERACAO_ETAPAS', Type: 0 },
-                      { Name: 'o1', Entity: 'OPERACAO_APOIO', Type: 0 },
-                      { Name: 'e', Entity: 'ETAPAS', Type: 0 }
-                    ],
-                    Select: [
-                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'Dias Sem Acesso' }, Name: 'Sum(v_clientes.Dias Sem Acesso)', NativeReferenceName: 'Dias Sem Acesso' },
-                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'qtde_alunos_ativos' }, Name: 'Sum(v_clientes.qtde_alunos_ativos)', NativeReferenceName: 'Qtde. de Alunos Ativos' },
-                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'Previsão de Cancelamento' }, Name: 'v_clientes.Previsão de Cancelamento', NativeReferenceName: 'Previsão de Cancelamento' },
-                      { Column: { Expression: { SourceRef: { Source: 'v1' } }, Property: 'forma_pagamento' }, Name: 'v_clientes.forma_pagamento', NativeReferenceName: 'Pagamento' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'auxilio' }, Name: 'v_csm.auxilio', NativeReferenceName: 'Auxílio Comercial' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'STATUSRET' }, Name: 'v_csm.STATUSRET', NativeReferenceName: 'Status' },
-                      { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'HS30DIAS' }, Name: 'HISTORICO.HSRECENTE', NativeReferenceName: 'Health Score' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'idcadastro' }, Name: 'CSM.idcadastro', NativeReferenceName: 'ID Cadastro' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'datasolicitacao' }, Name: 'CSM.datasolicitacao', NativeReferenceName: 'Solicitação Cancelamento' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'link' }, Name: 'CSM.link', NativeReferenceName: 'ADM' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'fidelidade' }, Name: 'CSM.fidelidade', NativeReferenceName: 'Data de Fidelidade' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'datacancelamento' }, Name: 'CSM.datacancelamento', NativeReferenceName: 'Data de Cancelamento' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'descricaomotivocancelamento' }, Name: 'CSM.descricaomotivocancelamento', NativeReferenceName: 'Motivo de Cancelamento' },
-                      { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'qtd_contatos_retencao' } }, Function: 0 }, Name: 'Sum(CSM.qtd_contatos_retencao)', NativeReferenceName: 'Qtd. Contato' },
-                      { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'qtd_ligacoes_retencao' } }, Function: 0 }, Name: 'Sum(CSM.qtd_ligacoes_retencao)', NativeReferenceName: 'Obs. Ligações' },
-                      { Aggregation: { Expression: { Column: { Expression: { SourceRef: { Source: 'o' } }, Property: 'dias_sem_contato' } }, Function: 0 }, Name: 'Sum(OPERACAO_ETAPAS.dias_sem_contato)', NativeReferenceName: 'Dias Sem Contato' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'renovacaoautomatica' }, Name: 'CSM.renovacaoautomatica', NativeReferenceName: 'Renovação Automática' },
-                      { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'ultimo_agendamento' }, Name: 'CSM.ultimo_agendamento', NativeReferenceName: 'Ultimo Agendamento' },
-                      { Column: { Expression: { SourceRef: { Source: 'o' } }, Property: 'flag_renovacao' }, Name: 'Sum(OPERACAO_ETAPAS.flag_renovacao)', NativeReferenceName: 'Fase de Renovação' },
-                      { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'COR_DIAS_DTFIDELIDADE' }, Name: 'HISTORICO.COR_DIAS_DTFIDELIDADE' },
-                      { Measure: { Expression: { SourceRef: { Source: 'h' } }, Property: 'COR_DIAS_DTFATURA' }, Name: 'HISTORICO.COR_DIAS_DTFATURA' },
-                      { Measure: { Expression: { SourceRef: { Source: 'o1' } }, Property: 'DICT RETENCAO PZ' }, Name: 'OPERACAO_APOIO.DICT RETENCAO PZ' }
-                    ],
-                    Where: [
-                      {
-                        Condition: {
-                          In: {
-                            Expressions: [{ Column: { Expression: { SourceRef: { Source: 'e' } }, Property: 'etapas' } }],
-                            Values: [[{ Literal: { Value: "'CANCELADOS MES'" } }]]
-                          }
-                        }
-                      },
-                      {
-                        Condition: {
-                          In: {
-                            Expressions: [{ Column: { Expression: { SourceRef: { Source: 'e' } }, Property: 'squads' } }],
-                            Values: [[{ Literal: { Value: "'Retenção'" } }]]
-                          }
-                        }
-                      }
-                    ],
-                    OrderBy: [
-                      { Direction: 1, Expression: { Column: { Expression: { SourceRef: { Source: 'v' } }, Property: 'idcadastro' } } }
-                    ]
-                  },
-                  Binding: {
-                    Primary: {
-                      Groupings: [{ Projections: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] }]
-                    },
-                    DataReduction: {
-                      DataVolume: 4,
-                      Primary: { Window: { Count: 30000 } }
-                    },
-                    SuppressedJoinPredicates: [19, 20, 21],
-                    Version: 1
-                  },
-                  ExecutionMetricsKind: 1
-                }
-              }
-            ]
-          },
-          QueryId: crypto.randomUUID(),
-          ApplicationContext: {
-            DatasetId: PBI_CONFIG.datasetId,
-            Sources: [
-              {
-                ReportId: PBI_CONFIG.reportId,
-                VisualId: PBI_CONFIG.visualIdCancelados,
-                HostProperties: {
-                  ConsumptionMethod: 'Power BI Web App',
-                  UserSession: crypto.randomUUID()
-                }
-              }
-            ]
-          }
-        }
-      ],
-      cancelQueries: [],
-      modelId: PBI_CONFIG.modelId,
-      userPreferredLocale: 'pt-BR',
-      allowLongRunningQueries: true
-    };
+async function obterMwcToken(token, reportId, datasetId) {
+  try {
+    const genRes = await fetch(`${PBI_CONFIG.wabiBaseUrl}/metadata/v201606/generatemwctoken`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        datasetObjectId: datasetId,
+        workspaceObjectId: PBI_CONFIG.desempenhoWorkspaceId
+      })
+    });
+    if (genRes.ok) {
+      const genJson = await genRes.json().catch(() => ({}));
+      const directToken = encontrarMwcToken(genJson);
+      if (directToken) return directToken;
+    }
+  } catch {}
+
+  const exploreRes = await fetch(
+    `${PBI_CONFIG.wabiBaseUrl}/explore/reports/${reportId}/modelsAndExploration?preferReadOnlySession=true`,
+    {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/json',
+        'X-PowerBI-HostEnv': 'Power BI Web App'
+      }
+    }
+  );
+
+  if (!exploreRes.ok) {
+    throw new Error(`Falha ao autorizar sessão do relatório Power BI (HTTP ${exploreRes.status}).`);
   }
 
-  return {
-    version: '1.0.0',
-    queries: [
-      {
-        Query: {
-          Commands: [
-            {
-              SemanticQueryDataShapeCommand: {
-                Query: {
-                  Version: 2,
-                  From: [
-                    { Name: 'c', Entity: 'CLIENTES', Type: 0 },
-                    { Name: 'c1', Entity: 'CSM', Type: 0 },
-                    { Name: 'h1', Entity: 'HISTORICO', Type: 0 },
-                    { Name: 'c2', Entity: 'CLASSIFICAÇÃO', Type: 0 },
-                    { Name: 'c3', Entity: 'CALENDARIO', Type: 0 }
-                  ],
-                  Select: [
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'data_entrada' }, Name: 'CLIENTES.data_entrada', NativeReferenceName: 'Entrada' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'data_fatura' }, Name: 'CLIENTES.data_fatura', NativeReferenceName: 'Fatura' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'data_fidelidade' }, Name: 'CLIENTES.data_fidelidade', NativeReferenceName: 'Fidelidade' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'Previsão de Cancelamento' }, Name: 'CLIENTES.Previsão de Cancelamento', NativeReferenceName: 'Previsão de Cancelamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'ultimo_agendamento' }, Name: 'CSM.ultimo_agendamento', NativeReferenceName: 'Último Agendamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'status' }, Name: 'CLIENTES.status', NativeReferenceName: 'Status' },
-                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'link' }, Name: 'CSM.link', NativeReferenceName: 'Link' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'forma_pagamento' }, Name: 'CLIENTES.forma_pagamento', NativeReferenceName: 'Pagamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'Dias Sem Acesso' }, Name: 'Sum(CLIENTES.Dias Sem Acesso)', NativeReferenceName: 'Dias Sem Acesso' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'qtde_alunos_ativos' }, Name: 'Sum(CLIENTES.qtde_alunos_ativos)', NativeReferenceName: 'Alunos Ativos' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'qtde_faturas_pagas' }, Name: 'Sum(CLIENTES.qtde_faturas_pagas)', NativeReferenceName: 'Faturas Pagas' },
-                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'idcadastro' }, Name: 'CSM.idcadastro', NativeReferenceName: 'Idcadastro' },
-                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'descricaomodelooperacao' }, Name: 'CSM.descricaomodelooperacao', NativeReferenceName: 'Modelo de Operação' },
-                    { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'descricaomodalidade' }, Name: 'CSM.descricaomodalidade', NativeReferenceName: 'Modalidade' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'csmengajamento' }, Name: 'CLIENTES.csmengajamento', NativeReferenceName: 'Csm Engajamento' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'csmretencao' }, Name: 'CLIENTES.csmretencao', NativeReferenceName: 'Csm Retenção' },
-                    { Measure: { Expression: { SourceRef: { Source: 'h1' } }, Property: 'HS30DIAS' }, Name: 'HISTORICO.HS7DIAS', NativeReferenceName: 'Health Score' },
-                    { Measure: { Expression: { SourceRef: { Source: 'h1' } }, Property: 'HSNOVO30DIAS' }, Name: 'HISTORICO.HSNOVO7DIAS', NativeReferenceName: 'Health Score Novo' },
-                    { Column: { Expression: { SourceRef: { Source: 'c2' } }, Property: 'label' }, Name: 'CLASSIFICAÇÃO.label', NativeReferenceName: 'Classificação HS novo1' },
-                    { Column: { Expression: { SourceRef: { Source: 'c' } }, Property: 'nome_fantasia' }, Name: 'CLIENTES.nome_fantasia', NativeReferenceName: 'Nome Fantasia' }
-                  ],
-                  Where: [
-                    {
-                      Condition: {
-                        Comparison: {
-                          ComparisonKind: 0,
-                          Left: { Column: { Expression: { SourceRef: { Source: 'c1' } }, Property: 'cancel_futuro' } },
-                          Right: { Literal: { Value: '1L' } }
-                        }
-                      }
-                    },
-                    {
-                      Condition: {
-                        In: {
-                          Expressions: [{ Column: { Expression: { SourceRef: { Source: 'c3' } }, Property: 'Mês Atual' } }],
-                          Values: [[{ Literal: { Value: "'Mês Atual'" } }]]
-                        }
-                      }
-                    }
-                  ],
-                  OrderBy: [
-                    {
-                      Direction: 1,
-                      Expression: {
-                        Column: {
-                          Expression: { SourceRef: { Source: 'c' } },
-                          Property: 'Previsão de Cancelamento'
-                        }
-                      }
-                    }
-                  ]
-                },
-                Binding: {
-                  Primary: {
-                    Groupings: [{ Projections: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] }]
-                  },
-                  DataReduction: {
-                    DataVolume: 4,
-                    Primary: { Window: { Count: 30000 } }
-                  },
-                  Version: 1
-                },
-                ExecutionMetricsKind: 1
-              }
-            }
-          ]
-        },
-        QueryId: crypto.randomUUID(),
-        ApplicationContext: {
-          DatasetId: PBI_CONFIG.datasetId,
-          Sources: [
-            {
-              ReportId: PBI_CONFIG.reportId,
-              VisualId: PBI_CONFIG.visualId,
-              HostProperties: {
-                ConsumptionMethod: 'Power BI Web App',
-                UserSession: crypto.randomUUID()
-              }
-            }
-          ]
-        }
-      }
-    ],
-    cancelQueries: [],
-    modelId: PBI_CONFIG.modelId,
-    userPreferredLocale: 'pt-BR',
-    allowLongRunningQueries: true
-  };
+  const exploreJson = await exploreRes.json().catch(() => ({}));
+  const mwcToken = encontrarMwcToken(exploreJson);
+  if (!mwcToken) {
+    throw new Error('Não foi possível obter o MWCToken do relatório no Power BI.');
+  }
+  return mwcToken;
 }
 
-function decodificarDsrParaLinhas(queryResponse, filtroStatus = 'cancelados_mes') {
+function decodificarDsrParaLinhas(queryResponse, filtroStatus = 'todos') {
   const resultData = queryResponse?.results?.[0]?.result?.data;
   if (!resultData) {
     const errMsg = queryResponse?.results?.[0]?.result?.error?.message;
@@ -734,7 +565,7 @@ function decodificarDsrParaLinhas(queryResponse, filtroStatus = 'cancelados_mes'
           } else if (col.DN && Array.isArray(valueDicts[col.DN])) {
             val = valueDicts[col.DN][raw] ?? raw;
           } else if (col.T === 7 && typeof raw === 'number') {
-            val = new Date(raw).toISOString().slice(0, 10); // YYYY-MM-DD
+            val = new Date(raw).toISOString().slice(0, 10);
           } else {
             val = raw;
           }
@@ -765,12 +596,17 @@ function decodificarDsrParaLinhas(queryResponse, filtroStatus = 'cancelados_mes'
 
       linhas.push({
         Idcadastro: idCadastro,
+        Nome: 'Cliente',
         'Nome Fantasia': String(rowObj['CLIENTES.nome_fantasia'] ?? '').trim(),
         Status: statusRaw,
         'Previsão de Cancelamento': previsaoCanc,
+        'Solicitação Cancelamento': rowObj['CSM.datasolicitacao'] || '',
         'Último Agendamento': rowObj['CSM.ultimo_agendamento'] || '',
+        'Data de Cancelamento': rowObj['CSM.datacancelamento'] || '',
+        Pagamento: String(rowObj['v_clientes.forma_pagamento'] ?? '').trim(),
         Link: String(rowObj['CSM.link'] ?? '').trim(),
         fromPowerBi: true,
+        __fromEtapasBI: true,
         biQueryType: isCanceladosTable ? 'cancelados_mes' : 'cancel_futuro'
       });
     }
@@ -779,14 +615,11 @@ function decodificarDsrParaLinhas(queryResponse, filtroStatus = 'cancelados_mes'
   return linhas;
 }
 
-async function buscarClientesBI({ filtroStatus = 'todos' } = {}) {
-  const token = await ensureValidAccessToken();
-  const reportId = process.env.POWERBI_REPORT_ID || '1b0d9151-c6a9-4187-aa43-af63fc9955f5';
-  const datasetId = process.env.POWERBI_DATASET_ID || 'b24c679f-9f80-4e0c-83c3-740b143a1491';
-  const visualId = process.env.POWERBI_VISUAL_ID_CANCELADOS || 'cd8db8dc22a9b008723c';
-  const qesUrl =
-    process.env.POWERBI_QES_URL ||
-    'https://pbipbras1-brazilsouth.pbidedicated.windows.net/webapi/capacities/35002011-1757-4452-BD1D-4720F6123619/workloads/QES/QueryExecutionService/automatic/public/query';
+async function buscarClientesBI({ filtroStatus = 'todos' } = {}, retry = true) {
+  const token = await getValidToken();
+  const reportId = PBI_CONFIG.reportId;
+  const datasetId = PBI_CONFIG.datasetId;
+  const visualId = PBI_CONFIG.visualIdCancelados;
 
   const mwcToken = await obterMwcToken(token, reportId, datasetId);
 
@@ -868,8 +701,8 @@ async function buscarClientesBI({ filtroStatus = 'todos' } = {}) {
                     Groupings: [{ Projections: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] }]
                   },
                   DataReduction: {
-                    DataVolume: 3,
-                    Primary: { Window: { Count: 1000 } }
+                    DataVolume: 4,
+                    Primary: { Window: { Count: 30000 } }
                   },
                   SuppressedJoinPredicates: [19, 20, 21],
                   Version: 1
@@ -879,25 +712,29 @@ async function buscarClientesBI({ filtroStatus = 'todos' } = {}) {
             }
           ]
         },
+        QueryId: crypto.randomUUID(),
         ApplicationContext: {
           DatasetId: datasetId,
           Sources: [
             {
               ReportId: reportId,
               VisualId: visualId,
-              HostProperties: { ConsumptionMethod: 'Power BI Web App' }
+              HostProperties: {
+                ConsumptionMethod: 'Power BI Web App',
+                UserSession: crypto.randomUUID()
+              }
             }
           ]
         }
       }
     ],
     cancelQueries: [],
-    modelId: 5485333,
+    modelId: PBI_CONFIG.modelId,
     userPreferredLocale: 'pt-BR',
     allowLongRunningQueries: true
   };
 
-  const res = await fetch(qesUrl, {
+  const res = await fetch(PBI_CONFIG.qesQueryUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json;charset=UTF-8',
@@ -909,28 +746,17 @@ async function buscarClientesBI({ filtroStatus = 'todos' } = {}) {
     body: JSON.stringify(payload)
   });
 
+  if ((res.status === 401 || res.status === 403) && retry && pbiState.refreshToken) {
+    await refreshAccessToken();
+    return buscarClientesBI({ filtroStatus }, false);
+  }
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data?.error?.message || `Erro HTTP ${res.status} ao consultar tabela geral do Power BI.`);
   }
 
-  const queryResult = data?.results?.[0]?.result?.data;
-  if (!queryResult) return [];
-
-  const rawRows = decodificarDsrParaLinhas(queryResult);
-
-  return rawRows.map(raw => ({
-    Idcadastro: String(raw['CSM.idcadastro'] || '').trim(),
-    Nome: 'Cliente',
-    Status: String(raw['v_csm.STATUSRET'] || '').trim(),
-    'Previsão de Cancelamento': raw['v_clientes.Previsão de Cancelamento'] ?? '',
-    'Solicitação Cancelamento': raw['CSM.datasolicitacao'] ?? '',
-    'Ultimo Agendamento': raw['CSM.ultimo_agendamento'] ?? '',
-    'Data de Cancelamento': raw['CSM.datacancelamento'] ?? '',
-    Pagamento: String(raw['v_clientes.forma_pagamento'] || '').trim(),
-    Link: String(raw['CSM.link'] || '').trim(),
-    __fromEtapasBI: true
-  }));
+  return decodificarDsrParaLinhas(data, filtroStatus);
 }
 
 function temBit(mask, bitIndex) {
