@@ -36,6 +36,7 @@ const TEMPLATE_NAME_SQL = `
     WHEN '6ac7a37b7906ec5665591853' THEN 'm15_bloqueado_27dias'
     WHEN '6ac7a3f166c0640f48f3bc25' THEN 'm16_bloqueado_29dias'
     WHEN '6b2138158f31b6589c884327' THEN 'm27_bloqueado_hoje'
+    WHEN '6b2177acff8bcf1c01982b95' THEN 'm28_evite_cancelamento'
     WHEN '6ac7a4394db4a0bd69100382' THEN 'm17_cancelado_30dias'
     WHEN '6ac7a468f96bb337c581c17f' THEN 'm18_cancelado_32dias'
     WHEN '6ac7a9f6f82681ddc2797c4b' THEN 'm19_cancelado_33dias'

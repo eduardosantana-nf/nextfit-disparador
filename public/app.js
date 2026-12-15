@@ -744,6 +744,7 @@ const LEGACY_TEMPLATE_NAMES = {
   '6ac7a37b7906ec5665591853': 'm15_bloqueado_27dias',
   '6ac7a3f166c0640f48f3bc25': 'm16_bloqueado_29dias',
   '6b2138158f31b6589c884327': 'm27_bloqueado_hoje',
+  '6b2177acff8bcf1c01982b95': 'm28_evite_cancelamento',
   '6ac7a4394db4a0bd69100382': 'm17_cancelado_30dias',
   '6ac7a468f96bb337c581c17f': 'm18_cancelado_32dias',
   '6ac7a9f6f82681ddc2797c4b': 'm19_cancelado_33dias',
