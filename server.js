@@ -174,19 +174,17 @@ app.post('/api/powerbi/sync', requireAuth, async (req, res) => {
       return res.status(401).json({ error: 'Conecte sua conta Microsoft Power BI antes de puxar os clientes.' });
     }
 
-    const filtro = req.body.filtro || 'cancelados_mes';
+    const filtro = req.body.filtro || 'todos';
     const dialogId = String(req.body.dialogId || '').trim();
     if (!dialogId) {
       return res.status(400).json({ error: 'Selecione o template/diálogo que deseja enviar.' });
     }
 
     const mapaFiltro = {
-      cancelados_mes: 'Cancelados / mês',
       todos: 'Todos',
-      somente_leitura: 'Somente Leitura',
-      bloqueado: 'Bloqueado',
-      ativo: 'Ativo',
-      cancelado: 'Cancelado'
+      somente_leitura: 'Somente leitura',
+      bloqueado: 'Bloqueados',
+      cancelado: 'Cancelados mês'
     };
     const dataHora = new Date().toLocaleString('pt-BR', {
       timeZone: 'America/Sao_Paulo',
@@ -275,9 +273,12 @@ function aplicarFiltrosPlanilha(rows, body) {
     return true;
   });
 
-  const filtro = body.filtro || 'cancelados_mes';
-  if (['somente_leitura', 'bloqueado', 'ativo', 'cancelado'].includes(filtro)) {
+  const filtro = body.filtro || 'todos';
+  if (['somente_leitura', 'bloqueado', 'cancelado'].includes(filtro)) {
     filtradas = filtradas.filter(row => {
+      // Quando vem do Power BI, a etapa já foi filtrada via ETAPAS.etapas na query QES
+      if (row.__fromEtapasBI) return true;
+
       const keyStatus = Object.keys(row).find(k => k.trim().toLowerCase() === 'status');
       const statusBruto = keyStatus ? row[keyStatus] : '';
       const norm = String(statusBruto)
@@ -286,7 +287,6 @@ function aplicarFiltrosPlanilha(rows, body) {
 
       if (filtro === 'somente_leitura') return norm.includes('somente leitura');
       if (filtro === 'bloqueado') return norm.includes('bloqueado');
-      if (filtro === 'ativo') return norm === 'ativo';
       return norm.includes('cancelado');
     });
   }
@@ -372,6 +372,13 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
     if (!dialogId) {
       return res.status(400).json({ error: 'Selecione o template/diálogo que deseja enviar.' });
     }
+
+    const mapaFiltro = {
+      todos: 'Todos',
+      somente_leitura: 'Somente leitura',
+      bloqueado: 'Bloqueados',
+      cancelado: 'Cancelados mês'
+    };
 
     rows = aplicarFiltrosPlanilha(rows, req.body);
 
