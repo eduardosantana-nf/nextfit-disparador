@@ -888,48 +888,56 @@ function agruparClientesCobrados(items) {
   return Array.from(map.values());
 }
 
+function getTimeParts(iso, timeZone = 'America/Sao_Paulo') {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false
+  }).formatToParts(new Date(iso));
+
+  const map = {};
+  for (const p of parts) map[p.type] = p.value;
+  return map;
+}
+
 function formatarHorarioPagamento(item) {
-  const fmtDiaHora = iso =>
-    new Date(iso).toLocaleString('pt-BR', {
-      timeZone: 'America/Sao_Paulo',
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit'
-    }).replace(',', ' às');
-
-  const fmtDia = (iso, tz = 'America/Sao_Paulo') =>
-    new Date(iso).toLocaleDateString('pt-BR', {
-      timeZone: tz,
-      day: '2-digit',
-      month: '2-digit'
-    });
-
   if (item.dataPagamento) {
-    const dt = new Date(item.dataPagamento);
-    const isUtcMidnight =
-      dt.getUTCHours() === 0 && dt.getUTCMinutes() === 0 && dt.getUTCSeconds() === 0;
+    const brPag = getTimeParts(item.dataPagamento, 'America/Sao_Paulo');
+    const utcPag = getTimeParts(item.dataPagamento, 'UTC');
 
-    if (!isUtcMidnight) {
-      return fmtDiaHora(item.dataPagamento);
+    const isBrMidnight = brPag.hour === '00' && brPag.minute === '00' && brPag.second === '00';
+    const isUtcMidnight = utcPag.hour === '00' && utcPag.minute === '00' && utcPag.second === '00';
+
+    if (!isBrMidnight && !isUtcMidnight) {
+      return `${brPag.day}/${brPag.month} às ${brPag.hour}:${brPag.minute}`;
     }
 
-    const diaPag = fmtDia(item.dataPagamento, 'UTC');
+    const diaPag = isUtcMidnight && !isBrMidnight
+      ? `${utcPag.day}/${utcPag.month}`
+      : `${brPag.day}/${brPag.month}`;
+
     if (item.detectadoEm) {
-      const diaDet = fmtDia(item.detectadoEm, 'America/Sao_Paulo');
-      const horaDet = new Date(item.detectadoEm).toLocaleTimeString('pt-BR', {
-        timeZone: 'America/Sao_Paulo',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
+      const brDet = getTimeParts(item.detectadoEm, 'America/Sao_Paulo');
+      const diaDet = `${brDet.day}/${brDet.month}`;
+      const horaDet = `${brDet.hour}:${brDet.minute}`;
       return diaPag === diaDet
         ? `${diaPag} às ${horaDet}`
         : `${diaPag} (baixa às ${horaDet})`;
     }
+
     return diaPag;
   }
 
-  if (item.detectadoEm) return fmtDiaHora(item.detectadoEm);
+  if (item.detectadoEm) {
+    const brDet = getTimeParts(item.detectadoEm, 'America/Sao_Paulo');
+    return `${brDet.day}/${brDet.month} às ${brDet.hour}:${brDet.minute}`;
+  }
+
   return 'Confirmado';
 }
 
@@ -1824,68 +1832,210 @@ function renderDailyPaymentsChart(data) {
   });
 }
 
+function csvCell(val) {
+  const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+  if (s.includes(';') || s.includes('"')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function formatBRLCsv(val) {
+  return Number(val || 0).toFixed(2).replace('.', ',');
+}
+
 $('btnExportDailyPayments').addEventListener('click', () => {
-  const rows = Array.isArray(lastDashboardDataCache?.dailyPayments) ? lastDashboardDataCache.dailyPayments : [];
-  if (!rows.length) {
-    return showToast('Nenhum pagamento confirmado para exportar neste filtro.', 'warning');
+  const dash = lastDashboardDataCache;
+  if (!dash) {
+    return showToast('Aguarde o carregamento do Dashboard antes de exportar.', 'warning');
   }
 
-  const totalQtd = rows.reduce((s, r) => s + Number(r.qtd || 0), 0);
-  const totalVal = rows.reduce((s, r) => s + Number(r.valor || 0), 0);
-  let acumuladoQtd = 0;
+  const k = dash.kpis || {};
+  const cobrados = Number(k.total_clientes_cobrados ?? k.total_enviados ?? 0);
+  const totalDisparos = Number(k.total_enviados ?? cobrados);
+  const recuperados = Number(k.total_recuperados || 0);
+  const taxaPag = cobrados > 0 ? ((recuperados / cobrados) * 100).toFixed(1).replace('.', ',') + '%' : '0,0%';
+  const escopoTxt = formatMonthLabel(currentMonthFilter);
+  const periodoTxt = currentPeriod === 'day' ? 'Hoje' : currentPeriod === 'week' ? '7 dias' : 'Mês / Período completo';
+  const loteTxt = currentBatchFilter
+    ? ($('dashboardBatchFilter')?.selectedOptions?.[0]?.textContent || currentBatchFilter)
+    : 'Todos os lotes';
 
-  const header = [
-    'Data',
-    'Dia da Semana',
-    'Pagamentos Confirmados (Qtd)',
-    'Valor Recuperado (R$)',
-    'Ticket Medio (R$)',
-    'Participacao (%)',
-    'Acumulado (Qtd)'
-  ];
+  const lines = [];
+  const pushRow = arr => lines.push(arr.map(csvCell).join(';'));
 
-  const csvLines = [header.join(';')];
+  // 1. RESUMO EXECUTIVO & KPIs
+  pushRow(['RELATORIO EXECUTIVO - DASHBOARD DE RETENCAO & RECUPERACAO (NEXT FIT)']);
+  pushRow(['Escopo Mes', escopoTxt, 'Periodo', periodoTxt, 'Lote', loteTxt]);
+  pushRow([]);
+  pushRow(['1. INDICADORES CONSOLIDADOS (KPIs)']);
+  pushRow(['Indicador', 'Valor']);
+  pushRow(['Clientes Cobrados (unicos)', cobrados]);
+  pushRow(['Total de Disparos na Regua', totalDisparos]);
+  pushRow(['Valor Total Cobrado (R$)', formatBRLCsv(k.valor_total_cobrado)]);
+  pushRow(['Clientes Pagos / Recuperados', recuperados]);
+  pushRow(['Faturas em Aberto', Number(k.pendentes_verificacao || 0)]);
+  pushRow(['Valor Total Recuperado (R$)', formatBRLCsv(k.valor_total_recuperado)]);
+  pushRow(['Taxa de Conversao', taxaPag]);
+  pushRow(['Tempo Medio para Pagar', formatarTempoMedio(k.tempo_medio_segundos)]);
+  pushRow(['Churn Geral (BI)', $('biKpiChurnGeral')?.textContent || '—']);
+  pushRow(['Churn Transacional Inadimplencia (BI)', $('biKpiChurnInadimplencia')?.textContent || '—']);
+  pushRow(['Recuperacoes Necessarias (BI)', $('biKpiRecuperacoesNec')?.textContent || '—']);
+  pushRow([]);
 
-  for (const r of rows) {
+  // 2. EVOLUÇÃO DIÁRIA: DISPAROS VS. RECUPERADOS (SEM ERROS)
+  const dailyRows = Array.isArray(dash.daily) ? dash.daily : [];
+  pushRow(['2. EVOLUCAO DIARIA: DISPAROS VS. RECUPERADOS']);
+  pushRow(['Data', 'Disparos Enviados', 'Pagos (Recuperados)', 'Taxa Recuperacao Dia (%)']);
+  for (const d of dailyRows) {
+    const env = Number(d.enviados || 0);
+    const rec = Number(d.recuperados || 0);
+    const tx = env > 0 ? ((rec / env) * 100).toFixed(1).replace('.', ',') + '%' : '0,0%';
+    pushRow([d.dia, env, rec, tx]);
+  }
+  pushRow([]);
+
+  // 3. PAGAMENTOS CONFIRMADOS POR DIA
+  const payRows = Array.isArray(dash.dailyPayments) ? dash.dailyPayments : [];
+  const totalPayQtd = payRows.reduce((s, r) => s + Number(r.qtd || 0), 0);
+  const totalPayVal = payRows.reduce((s, r) => s + Number(r.valor || 0), 0);
+  let acumPay = 0;
+
+  pushRow(['3. PAGAMENTOS CONFIRMADOS POR DIA']);
+  pushRow(['Data', 'Dia da Semana', 'Pagamentos (Qtd)', 'Valor Recuperado (R$)', 'Ticket Medio (R$)', 'Participacao (%)', 'Acumulado (Qtd)']);
+  for (const r of payRows) {
     const qtd = Number(r.qtd || 0);
     const val = Number(r.valor || 0);
     const ticket = qtd > 0 ? val / qtd : 0;
-    const pct = totalQtd > 0 ? (qtd / totalQtd) * 100 : 0;
-    acumuladoQtd += qtd;
-
-    csvLines.push([
+    const pct = totalPayQtd > 0 ? (qtd / totalPayQtd) * 100 : 0;
+    acumPay += qtd;
+    pushRow([
       r.data_completa,
       DOW_NOMES[Number(r.dow)] || '',
       qtd,
-      val.toFixed(2).replace('.', ','),
-      ticket.toFixed(2).replace('.', ','),
+      formatBRLCsv(val),
+      formatBRLCsv(ticket),
       pct.toFixed(1).replace('.', ',') + '%',
-      acumuladoQtd
-    ].join(';'));
+      acumPay
+    ]);
+  }
+  if (payRows.length) {
+    pushRow([
+      'TOTAL',
+      '',
+      totalPayQtd,
+      formatBRLCsv(totalPayVal),
+      formatBRLCsv(totalPayQtd > 0 ? totalPayVal / totalPayQtd : 0),
+      '100,0%',
+      totalPayQtd
+    ]);
+  }
+  pushRow([]);
+
+  // 4. CURVA HORÁRIA (00h às 23h)
+  const hourlyRows = Array.isArray(dash.hourlyDistribution) ? dash.hourlyDistribution : [];
+  pushRow(['4. DISTRIBUICAO HORARIA DE PAGAMENTOS (00h - 23h)']);
+  pushRow(['Faixa Horaria', 'Pagamentos (Qtd)', 'Valor Recuperado (R$)', 'Participacao Hora (%)', 'Acumulado no Dia (%)']);
+  for (const h of hourlyRows) {
+    pushRow([
+      h.label,
+      Number(h.qtd || 0),
+      formatBRLCsv(h.valor),
+      String(h.pctTotal ?? 0).replace('.', ',') + '%',
+      String(h.pctAcumulado ?? 0).replace('.', ',') + '%'
+    ]);
+  }
+  pushRow([]);
+
+  // 5. MAPA DE CALOR SEMANAL (DIA DA SEMANA x HORA)
+  const diasOrdem = [
+    { dow: 1, nome: 'Segunda-feira' },
+    { dow: 2, nome: 'Terca-feira' },
+    { dow: 3, nome: 'Quarta-feira' },
+    { dow: 4, nome: 'Quinta-feira' },
+    { dow: 5, nome: 'Sexta-feira' },
+    { dow: 6, nome: 'Sabado' },
+    { dow: 0, nome: 'Domingo' }
+  ];
+  const hmGrid = {};
+  for (const d of diasOrdem) hmGrid[d.dow] = Array(24).fill(0);
+  for (const row of (dash.heatmapMatrix || [])) {
+    const dow = Number(row.dow);
+    const hr = Number(row.hora);
+    if (hmGrid[dow] && hr >= 0 && hr < 24) hmGrid[dow][hr] += Number(row.qtd || 0);
   }
 
-  const ticketGeral = totalQtd > 0 ? totalVal / totalQtd : 0;
-  csvLines.push([
-    'TOTAL',
-    '',
-    totalQtd,
-    totalVal.toFixed(2).replace('.', ','),
-    ticketGeral.toFixed(2).replace('.', ','),
-    '100,0%',
-    totalQtd
-  ].join(';'));
+  pushRow(['5. MAPA DE CALOR SEMANAL (QUANTIDADE DE PAGAMENTOS POR DIA E HORA)']);
+  pushRow(['Dia da Semana', ...Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}h`), 'Total Dia']);
+  for (const d of diasOrdem) {
+    const totalDia = hmGrid[d.dow].reduce((a, b) => a + b, 0);
+    pushRow([d.nome, ...hmGrid[d.dow], totalDia]);
+  }
+  pushRow([]);
 
-  const csvContent = '\uFEFF' + csvLines.join('\r\n');
+  // 6. BASE DETALHADA DE CLIENTES COBRADOS & PAGOS (EXCLUINDO ERROS)
+  const validLogs = dbHistory.filter(item => {
+    if (item.status !== 'enviado') return false;
+    if (currentPeriod === 'day') {
+      const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const diaItem = item.ultimoEnvio
+        ? new Date(item.ultimoEnvio).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+        : '';
+      if (diaItem !== hojeSP) return false;
+    } else if (currentPeriod === 'week') {
+      const ts = item.ultimoEnvio ? new Date(item.ultimoEnvio).getTime() : 0;
+      if (Date.now() - ts > 7 * 24 * 60 * 60 * 1000) return false;
+    }
+    return true;
+  });
+
+  const clientesConsolidados = agruparClientesCobrados(validLogs);
+  pushRow(['6. BASE DETALHADA DE CLIENTES COBRADOS E PAGOS (SEM ERROS)']);
+  pushRow([
+    'ID Cadastro',
+    'Cliente / Proprietario',
+    'Unidade (Nome Fantasia)',
+    'Telefone',
+    'Status Pagamento',
+    'Data/Hora Cobranca',
+    'Data/Hora Pagamento',
+    'Valor (R$)',
+    'Disparos na Regua',
+    'Templates Disparados'
+  ]);
+
+  for (const c of clientesConsolidados) {
+    const tpls = (c.templatesHistory || []).map(t => t.code).join(' | ');
+    const dtCob = c.ultimoEnvio
+      ? new Date(c.ultimoEnvio).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+      : '';
+    const dtPag = c.pago ? formatarHorarioPagamento(c) : '—';
+
+    pushRow([
+      c.idCadastro || '',
+      c.nome || '',
+      c.nomeFantasia || '',
+      c.telefone || '',
+      c.pago ? 'Pago' : 'Em aberto',
+      dtCob,
+      dtPag,
+      c.valor || '0,00',
+      c.disparosCount || 1,
+      tpls
+    ]);
+  }
+
+  const csvContent = '\uFEFF' + lines.join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const scopeSlug = currentMonthFilter || 'todos-os-meses';
   a.href = url;
-  a.download = `pagamentos-por-dia-${scopeSlug}.csv`;
+  a.download = `dashboard-retencao-${scopeSlug}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 
-  showToast(`CSV exportado (${rows.length} dias • ${totalQtd} pagamentos).`, 'success', 3500);
+  showToast(`Dashboard exportado (${clientesConsolidados.length} clientes, sem erros).`, 'success', 4000);
 });
 
 function renderDashboard(data) {

@@ -933,8 +933,8 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
         COALESCE(SUM(valor_rec), 0)::float AS valor
       FROM faturas_pagas
       WHERE ts_pag IS NOT NULL
-      GROUP BY dia, data_completa, data_ord, dow
-      ORDER BY data_ord ASC
+      GROUP BY 1, 2, 3, 4
+      ORDER BY 3 ASC
     `, params);
 
     const hourlyBuckets = Array.from({ length: 24 }, (_, h) => ({
@@ -970,8 +970,7 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       batches: batchesRes.rows,
       heatmapMatrix: heatmapRes.rows,
       hourlyDistribution,
-      dailyPayments: dailyPaymentsRes.rows,
-      totalPagosHorarios: totalPagosHorarios
+      dailyPayments: dailyPaymentsRes.rows
     };
   }
 
