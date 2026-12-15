@@ -468,10 +468,10 @@ function updateSyncProgressBars(p) {
         item.label.textContent = p.total > 0
           ? `Aplicando tags no ChatGuru: ${p.current} de ${p.total} contatos... (${p.pagosAtualizados || 0} Pago • ${p.inadimplentesAtualizados || 0} Inadimplente)`
           : 'Preparando contatos para sincronizar tags...';
-      } else {
+      } else if (p.mode === 'recalibrate') {
         item.label.textContent = p.total > 0
-          ? `Verificando ${p.current} de ${p.total} faturas em aberto... (${p.novosRecuperados || 0} pagas)`
-          : 'Consultando faturas em aberto na Next Fit...';
+          ? `Recalibrando horários reais: ${p.current} de ${p.total} pagamentos... (${p.novosPagos || 0} atualizados)`
+          : 'Consultando DataAlteracao na Next Fit...';
       }
     } else {
       item.fill.style.width = '100%';
@@ -516,14 +516,20 @@ async function handleSyncFinished(p) {
       'success',
       6000
     );
+  } else if (p.mode === 'recalibrate') {
+    showToast(
+      `Horários recalibrados! ${p.novosPagos} pagamentos atualizados com a hora exata da Next Fit.`,
+      'success',
+      6000
+    );
+    await loadHistoryAndDashboard();
+    if (currentSection === 'cohort') await loadCohortData();
   } else {
     showToast(
       `Verificação concluída: ${p.current} faturas checadas • ${p.novosPagos} novos pagos • ${p.novosRecuperados} recuperados.`,
       'success',
       6000
     );
-    await loadHistoryAndDashboard();
-    if (currentSection === 'cohort') await loadCohortData();
   }
 }
 
@@ -570,6 +576,30 @@ $('btnSyncTagsRetroactive').addEventListener('click', async () => {
       setSyncButtonsDisabled(false);
       updateSyncProgressBars({ running: false });
       return showToast('Nenhum contato pendente para sincronizar tags.', 'info');
+    }
+    startSyncPolling();
+  } catch (err) {
+    setSyncButtonsDisabled(false);
+    updateSyncProgressBars({ running: false });
+    showToast(err.message, 'error');
+  }
+});
+
+$('btnRecalibrateTimes')?.addEventListener('click', async () => {
+  setSyncButtonsDisabled(true);
+  updateSyncProgressBars({ running: true, mode: 'recalibrate', current: 0, total: 0, percent: 2 });
+  try {
+    const res = await fetch('/api/dashboard/recalibrate-times', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ month: currentMonthFilter || null })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao recalibrar horários.');
+    if (!data.started) {
+      setSyncButtonsDisabled(false);
+      updateSyncProgressBars({ running: false });
+      return showToast('Todos os pagamentos já estão com o horário real calibrado.', 'info');
     }
     startSyncPolling();
   } catch (err) {

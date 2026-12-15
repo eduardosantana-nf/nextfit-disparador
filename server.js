@@ -549,6 +549,71 @@ app.post('/api/dashboard/sync-payments', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/dashboard/recalibrate-times', requireAuth, async (req, res) => {
+  if (syncJob.running) {
+    return res.status(409).json({ error: 'Já existe uma sincronização em andamento.' });
+  }
+
+  try {
+    const month = req.body?.month || null;
+    const registros = await db.getPaidRecordsToRecalibrate(month);
+    const total = registros.length;
+
+    if (total === 0) {
+      return res.json({ ok: true, started: false, total: 0 });
+    }
+
+    syncJob = {
+      running: true,
+      mode: 'recalibrate',
+      current: 0,
+      total,
+      percent: 0,
+      novosPagos: 0,
+      novosRecuperados: 0,
+      pagosAtualizados: 0,
+      inadimplentesAtualizados: 0,
+      erros: 0,
+      primeiroErro: null,
+      finishedAt: 0
+    };
+    emitSyncState();
+
+    res.json({ ok: true, started: true, total });
+
+    (async () => {
+      try {
+        for (let i = 0; i < total; i++) {
+          const item = registros[i];
+          try {
+            const result = await nextfit.verificarPagamento(item.id_cadastro, item.enviado_em, item.fatura_id);
+            if (result.pago && result.dataPagamento) {
+              await db.markPaymentStatus(item.id, result);
+              syncJob.novosPagos++;
+            }
+          } catch (err) {
+            syncJob.erros++;
+            if (!syncJob.primeiroErro) syncJob.primeiroErro = err.message;
+          }
+
+          syncJob.current = i + 1;
+          syncJob.percent = Math.round((syncJob.current / total) * 100);
+          emitSyncState();
+        }
+      } finally {
+        syncJob.running = false;
+        syncJob.percent = 100;
+        syncJob.finishedAt = Date.now();
+        emitSyncState();
+      }
+    })();
+  } catch (err) {
+    syncJob.running = false;
+    emitSyncState();
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/chatguru/sync-tags-retroactive', requireAuth, async (req, res) => {
   if (syncJob.running) {
     return res.status(409).json({ error: 'Já existe uma sincronização em andamento.' });

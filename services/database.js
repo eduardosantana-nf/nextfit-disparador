@@ -559,6 +559,52 @@ async function getPendingPaymentChecks(batchId = null, month = null) {
   return readLocal().filter(l => (!l.status || l.status === 'enviado') && !l.pago && l.id_cadastro);
 }
 
+async function getPaidRecordsToRecalibrate(month = null) {
+  if (!pool) return [];
+  const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
+  const res = await pool.query(
+    `WITH com_chave AS (
+       SELECT
+         id,
+         id_cadastro,
+         fatura_id,
+         nome,
+         telefone,
+         enviado_em,
+         COALESCE(
+           NULLIF(NULLIF(TRIM(id_cadastro), ''), '-'),
+           telefone
+         ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura
+       FROM dispatch_logs
+       WHERE (status = 'enviado' OR status IS NULL)
+         AND pago = TRUE
+         AND id_cadastro IS NOT NULL
+         AND id_cadastro <> ''
+         AND ($1::varchar IS NULL OR TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1)
+         AND (
+           data_pagamento IS NULL
+           OR (
+             EXTRACT(MINUTE FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) = 0
+             AND EXTRACT(SECOND FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) = 0
+             AND EXTRACT(HOUR FROM (data_pagamento AT TIME ZONE 'America/Sao_Paulo')) IN (0, 21)
+           )
+         )
+     )
+     SELECT
+       MAX(id) AS id,
+       MAX(id_cadastro) AS id_cadastro,
+       MAX(fatura_id) AS fatura_id,
+       MAX(nome) AS nome,
+       MAX(telefone) AS telefone,
+       MIN(enviado_em) AS enviado_em
+     FROM com_chave
+     GROUP BY chave_fatura
+     ORDER BY MAX(enviado_em) DESC`,
+    [validMonth]
+  );
+  return res.rows;
+}
+
 async function saveDispatchBatch(batch) {
   if (!pool) return;
   await pool.query(
@@ -609,7 +655,7 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
           `UPDATE dispatch_logs
            SET pago = TRUE,
                recuperado = TRUE,
-               data_pagamento = COALESCE(data_pagamento, $1),
+               data_pagamento = COALESCE($1, data_pagamento),
                valor_recuperado = GREATEST(COALESCE(valor_recuperado, 0), $2),
                detectado_em = COALESCE(detectado_em, NOW())
            WHERE fatura_id = $3
@@ -623,7 +669,7 @@ async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRec
           `UPDATE dispatch_logs
            SET pago = TRUE,
                recuperado = TRUE,
-               data_pagamento = COALESCE(data_pagamento, $1),
+               data_pagamento = COALESCE($1, data_pagamento),
                valor_recuperado = GREATEST(COALESCE(valor_recuperado, 0), $2),
                detectado_em = COALESCE(detectado_em, NOW())
            WHERE id_cadastro = $3
@@ -1473,5 +1519,6 @@ module.exports = {
   listLgpdOptouts,
   anonymizeDataSubject,
   exportDataSubjectReport,
-  runDataRetentionCleanup
+  runDataRetentionCleanup,
+  getPaidRecordsToRecalibrate
 };

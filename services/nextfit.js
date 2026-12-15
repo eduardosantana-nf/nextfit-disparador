@@ -337,6 +337,33 @@ async function obterValorMulta(codigoCadastro) {
   return valorMulta.toFixed(2).replace('.', ',');
 }
 
+function resolverTimestampPagamento(fatura) {
+  const rawPag = fatura?.DataPagamento || null;
+  const rawAlt = fatura?.DataAlteracao || null;
+
+  if (!rawPag) return rawAlt || null;
+
+  const dtPag = new Date(rawPag);
+  if (isNaN(dtPag.getTime())) return rawAlt || rawPag;
+
+  // Next Fit salva DataPagamento como meia-noite BRT (03:00:00Z) ou UTC (00:00:00Z)
+  const isUtcMidnight = dtPag.getUTCHours() === 0 && dtPag.getUTCMinutes() === 0 && dtPag.getUTCSeconds() === 0;
+  const isBrMidnight = dtPag.getUTCHours() === 3 && dtPag.getUTCMinutes() === 0 && dtPag.getUTCSeconds() === 0;
+
+  if ((isUtcMidnight || isBrMidnight) && rawAlt) {
+    const dtAlt = new Date(rawAlt);
+    if (!isNaN(dtAlt.getTime())) {
+      // Usa DataAlteracao se estiver na mesma janela de liquidação (até 36h de diferença)
+      const diffHoras = Math.abs(dtAlt.getTime() - dtPag.getTime()) / (1000 * 60 * 60);
+      if (diffHoras <= 36) {
+        return dtAlt.toISOString();
+      }
+    }
+  }
+
+  return dtPag.toISOString();
+}
+
 async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   const token = await getValidToken();
 
@@ -378,7 +405,7 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
         return {
           pago: true,
           recuperado: true,
-          dataPagamento: faturaAlvo.DataPagamento || null,
+          dataPagamento: resolverTimestampPagamento(faturaAlvo),
           valorRecuperado: Number(faturaAlvo.ValorTotal || faturaAlvo.Valor || 0)
         };
       }
@@ -386,7 +413,7 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
     }
   }
 
-  // 2. Fallback para disparos antigos (anteriores a esta atualização, sem fatura_id)
+  // 2. Fallback para disparos antigos (sem fatura_id)
   const diaDisparo = new Date(enviadoEm).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
   const faturaRecuperada = faturas.find(f => {
@@ -399,7 +426,7 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
     return {
       pago: true,
       recuperado: true,
-      dataPagamento: faturaRecuperada.DataPagamento,
+      dataPagamento: resolverTimestampPagamento(faturaRecuperada),
       valorRecuperado: Number(faturaRecuperada.ValorTotal || faturaRecuperada.Valor || 0)
     };
   }
@@ -410,7 +437,7 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
     return {
       pago: true,
       recuperado: true,
-      dataPagamento: ultimaPaga?.DataPagamento || null,
+      dataPagamento: ultimaPaga ? resolverTimestampPagamento(ultimaPaga) : null,
       valorRecuperado: Number(ultimaPaga?.ValorTotal || ultimaPaga?.Valor || 0)
     };
   }
