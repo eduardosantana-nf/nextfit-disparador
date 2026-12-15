@@ -1755,3 +1755,67 @@ tr.cohort-row.active td:first-child {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
   min-width: 195px;
 }
+
+/* Botão Exportar CSV & Badges da Aba Pagos */
+.btn-export-csv {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pay-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pay-detail-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.badge-paid-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34D399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pay-time-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: #E4E4E7;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+}
+
+.tpl-chips-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tpl-chip {
+  display: inline-block;
+  background: rgba(124, 58, 237, 0.14);
+  border: 1px solid rgba(139, 92, 246, 0.32);
+  color: #DDD6FE;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+}

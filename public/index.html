@@ -451,6 +451,23 @@
           <canvas id="hourlyComboChart" height="95"></canvas>
         </div>
 
+        <div class="chart-card" style="margin-bottom: 16px;">
+          <div class="view-toolbar" style="margin-bottom: 12px;">
+            <div>
+              <h3 style="margin-bottom: 2px;">Pagamentos Confirmados por Dia</h3>
+              <div class="sub">Quantidade de baixas confirmadas e receita recuperada (R$) por data de pagamento.</div>
+            </div>
+            <div class="toolbar-group">
+              <span id="dailyPaymentsSummaryBadge" class="sub mono" style="background:var(--bg-base); border:1px solid var(--border); padding:6px 10px; border-radius:8px;">0 pagos no período</span>
+              <button type="button" id="btnExportDailyPayments" class="btn-secondary btn-export-csv" title="Baixar tabela diária em CSV para Excel">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Exportar CSV</span>
+              </button>
+            </div>
+          </div>
+          <canvas id="dailyPaymentsChart" height="90"></canvas>
+        </div>
+
         <!-- Tooltip Flutuante do Mapa de Calor -->
         <div id="hmFloatingTooltip" class="hm-tooltip hidden"></div>
 

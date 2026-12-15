@@ -19,6 +19,7 @@ let currentPeriod = 'all';
 let currentBatchFilter = '';
 
 let hourlyChartInstance = null;
+let dailyPaymentsChartInstance = null;
 let heatmapMetricMode = 'qtd'; // 'qtd' | 'valor'
 let lastDashboardDataCache = null;
 
@@ -725,13 +726,47 @@ function updateAuthUI(auth) {
   }
 }
 
+const LEGACY_TEMPLATE_NAMES = {
+  '6ac782d084fc42244c17e392': 'm01_somenteleitura_7dias',
+  '6ac7986f8312e20c1cf24bb0': 'm02_somenteleitura_10dias_cartaosemlimite',
+  '6ac7990951e22c9ae2d1b78b': 'm03_somenteleitura_10dias_cartaocomrestricao',
+  '6ac7994c03a2034e081d4322': 'm04_somenteleitura_10dias_boleto',
+  '6ac799a66dfeec20f21f0d55': 'm05_somenteleitura_13dias',
+  '6ac799d6695a3b5706956bad': 'm06_bloqueado_14dias',
+  '6ac79a1ee0f32348a737c799': 'm07_bloqueado_16dias_extra',
+  '6ac79c0962f73c6afc30bada': 'm08_bloqueado_17dias',
+  '6ac79c2ecb265fccf268f558': 'm09_bloqueado_18dias_extra',
+  '6ac79c51eb7b1bf8088b1e9f': 'm10_bloqueado_20dias_aviso30dias',
+  '6ac79c90dd60e885b76ffa00': 'm11_bloqueado_21dias_aviso30dias_extra',
+  '6ac79daeda0cfcef9a305496': 'm12_bloqueado_23dias_aviso30dias',
+  '6ac7a0ccf66bb97a53793adb': 'm13_bloqueado_25dias',
+  '6ac7a14363a379f152785e0e': 'm14_bloqueado_26dias',
+  '6ac7a37b7906ec5665591853': 'm15_bloqueado_27dias',
+  '6ac7a3f166c0640f48f3bc25': 'm16_bloqueado_29dias',
+  '6b2138158f31b6589c884327': 'm27_bloqueado_hoje',
+  '6ac7a4394db4a0bd69100382': 'm17_cancelado_30dias',
+  '6ac7a468f96bb337c581c17f': 'm18_cancelado_32dias',
+  '6ac7a9f6f82681ddc2797c4b': 'm19_cancelado_33dias',
+  '6ac7aa1ee7e13defda18d991': 'm20_cancelado_36dias',
+  '6ac7aac676b244e72033e159': 'm21_cancelado_39dias',
+  '6ac7aafd78b8e45dbebe1781': 'm22_cancelado_40dias',
+  '6af31f6dd861ae6b8b743bb6': 'm26_cancelado_debito_multa'
+};
+
+function resolveTemplateCode(dialogId) {
+  if (!dialogId) return null;
+  const found = dialogCatalog.find(d => d.id === dialogId);
+  if (found?.code) return found.code;
+  return LEGACY_TEMPLATE_NAMES[dialogId] || String(dialogId);
+}
+
 async function loadHistoryAndDashboard() {
   try {
     const histQs = currentMonthFilter ? `?month=${encodeURIComponent(currentMonthFilter)}` : '';
     const dashParams = new URLSearchParams({ period: currentPeriod });
     if (currentBatchFilter) dashParams.set('batchId', currentBatchFilter);
     if (currentMonthFilter) dashParams.set('month', currentMonthFilter);
-
+    
     const [histRes, dashRes] = await Promise.all([
       fetch(`/api/history${histQs}`),
       fetch(`/api/dashboard?${dashParams.toString()}`)
@@ -743,6 +778,8 @@ async function loadHistoryAndDashboard() {
         fromDb: true,
         idCadastro: r.id_cadastro || '-',
         faturaId: r.fatura_id || null,
+        dialogId: r.dialog_id || null,
+        templateCode: resolveTemplateCode(r.dialog_id),
         nome: r.nome || 'Cliente',
         nomeFantasia: r.nome_fantasia || '',
         telefone: r.telefone,
@@ -752,10 +789,11 @@ async function loadHistoryAndDashboard() {
         pago: Boolean(r.pago),
         recuperado: Boolean(r.recuperado),
         dataPagamento: r.data_pagamento || null,
+        detectadoEm: r.detectado_em || null,
         erro: r.erro,
         chatUrl: r.chat_id ? `https://s22.chatguru.app/chats#${r.chat_id}` : null,
         ultimoEnvio: r.enviado_em,
-        dialogLabel: r.enviado_em ? new Date(r.enviado_em).toLocaleString('pt-BR') : 'Histórico'
+        dialogLabel: r.enviado_em ? new Date(r.enviado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'Histórico'
       }));
       render();
     }
@@ -816,25 +854,83 @@ function agruparClientesCobrados(items) {
       ? `cli_${idNorm}_${mesRef}`
       : `tel_${item.telefone}_${mesRef}`;
 
+    const tplCode = item.templateCode || resolveTemplateCode(item.dialogId) || null;
+    const regEntry = tplCode ? [{ code: tplCode, enviadoEm: item.ultimoEnvio || null }] : [];
+
     const existente = map.get(chaveClienteMes);
     if (!existente) {
-      map.set(chaveClienteMes, { ...item, disparosCount: 1 });
+      map.set(chaveClienteMes, {
+        ...item,
+        disparosCount: 1,
+        templatesHistory: regEntry
+      });
     } else {
       const dataAtual = new Date(item.ultimoEnvio || 0).getTime();
       const dataExistente = new Date(existente.ultimoEnvio || 0).getTime();
       const maisRecente = dataAtual >= dataExistente ? item : existente;
+      const mergedTemplates = [...(existente.templatesHistory || []), ...regEntry].sort(
+        (a, b) => new Date(a.enviadoEm || 0).getTime() - new Date(b.enviadoEm || 0).getTime()
+      );
+
       map.set(chaveClienteMes, {
         ...maisRecente,
         faturaId: maisRecente.faturaId || existente.faturaId || item.faturaId || null,
         pago: Boolean(existente.pago || item.pago),
         recuperado: Boolean(existente.recuperado || item.recuperado),
-        dataPagamento: maisRecente.dataPagamento || existente.dataPagamento || item.dataPagamento,
-        disparosCount: existente.disparosCount + 1
+        dataPagamento: maisRecente.dataPagamento || existente.dataPagamento || item.dataPagamento || null,
+        detectadoEm: maisRecente.detectadoEm || existente.detectadoEm || item.detectadoEm || null,
+        disparosCount: existente.disparosCount + 1,
+        templatesHistory: mergedTemplates
       });
     }
   }
 
   return Array.from(map.values());
+}
+
+function formatarHorarioPagamento(item) {
+  const fmtDiaHora = iso =>
+    new Date(iso).toLocaleString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).replace(',', ' às');
+
+  const fmtDia = (iso, tz = 'America/Sao_Paulo') =>
+    new Date(iso).toLocaleDateString('pt-BR', {
+      timeZone: tz,
+      day: '2-digit',
+      month: '2-digit'
+    });
+
+  if (item.dataPagamento) {
+    const dt = new Date(item.dataPagamento);
+    const isUtcMidnight =
+      dt.getUTCHours() === 0 && dt.getUTCMinutes() === 0 && dt.getUTCSeconds() === 0;
+
+    if (!isUtcMidnight) {
+      return fmtDiaHora(item.dataPagamento);
+    }
+
+    const diaPag = fmtDia(item.dataPagamento, 'UTC');
+    if (item.detectadoEm) {
+      const diaDet = fmtDia(item.detectadoEm, 'America/Sao_Paulo');
+      const horaDet = new Date(item.detectadoEm).toLocaleTimeString('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+      return diaPag === diaDet
+        ? `${diaPag} às ${horaDet}`
+        : `${diaPag} (baixa às ${horaDet})`;
+    }
+    return diaPag;
+  }
+
+  if (item.detectadoEm) return fmtDiaHora(item.detectadoEm);
+  return 'Confirmado';
 }
 
 function render() {
@@ -1126,7 +1222,8 @@ function renderTable(allItems) {
   const q = ($('tableQuickFilter')?.value || '').trim().toLowerCase();
   if (q) {
     items = items.filter(it => {
-      const hay = `${it.nome || ''} ${it.nomeFantasia || ''} ${it.idCadastro || ''} ${it.telefone || ''} ${it.dialogLabel || ''}`.toLowerCase();
+      const tplsTxt = (it.templatesHistory || []).map(t => t.code).join(' ');
+      const hay = `${it.nome || ''} ${it.nomeFantasia || ''} ${it.idCadastro || ''} ${it.telefone || ''} ${it.dialogLabel || ''} ${tplsTxt}`.toLowerCase();
       return hay.includes(q);
     });
   }
@@ -1173,13 +1270,41 @@ function renderTable(allItems) {
     } else if (item.status === 'processando') {
       detalhe = '<span class="ok-text">Disparando no ChatGuru...</span>';
     } else if (item.status === 'enviado') {
-      const tagPago = item.pago
-        ? ` <span style="background:rgba(16,185,129,0.18);color:#34D399;padding:2px 6px;border-radius:4px;font-weight:600;margin-left:6px;">Pago ✓</span>`
+      const tpls = item.templatesHistory || [];
+      const chipsHtml = tpls.length
+        ? `<div class="tpl-chips-row">
+            ${tpls.map(t => {
+              const dtTip = t.enviadoEm
+                ? `Enviado em ${new Date(t.enviadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`
+                : '';
+              return `<span class="tpl-chip" title="${escapeHtml(dtTip)}">${escapeHtml(t.code)}</span>`;
+            }).join('')}
+          </div>`
         : '';
-      const tagRegua = item.disparosCount > 1
-        ? ` <span class="sub" style="margin-left:6px;">(${item.disparosCount} disparos na régua)</span>`
-        : '';
-      detalhe = `<span class="ok-text">Cobrado (${escapeHtml(item.dialogLabel || 'OK')})</span>${tagPago}${tagRegua}`;
+
+      if (item.pago) {
+        const horarioPagoTxt = formatarHorarioPagamento(item);
+        const tagRegua = item.disparosCount > 1 ? ` • ${item.disparosCount} disparos` : '';
+        detalhe = `
+          <div class="pay-detail-stack">
+            <div class="pay-detail-top">
+              <span class="badge-paid-pill">Pago ✓</span>
+              <span class="pay-time-badge" title="Data e horário do pagamento">🕒 ${escapeHtml(horarioPagoTxt)}</span>
+              <span class="sub">Cobrado: ${escapeHtml(item.dialogLabel || 'OK')}${tagRegua}</span>
+            </div>
+            ${chipsHtml}
+          </div>`;
+      } else {
+        const tagRegua = item.disparosCount > 1
+          ? ` <span class="sub" style="margin-left:6px;">(${item.disparosCount} disparos na régua)</span>`
+          : '';
+        detalhe = `
+          <div class="pay-detail-stack">
+            <div><span class="ok-text">Cobrado (${escapeHtml(item.dialogLabel || 'OK')})</span>${tagRegua}</div>
+            ${chipsHtml}
+          </div>`;
+      }
+
       acoes = `
         <div class="actions-group">
           ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
@@ -1591,6 +1716,177 @@ function renderPaymentHeatmapAndHourlyChart(data) {
     }
   });
 }
+
+const DOW_NOMES = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+const DOW_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+function renderDailyPaymentsChart(data) {
+  const rows = Array.isArray(data.dailyPayments) ? data.dailyPayments : [];
+  const totalQtd = rows.reduce((s, r) => s + Number(r.qtd || 0), 0);
+  const totalVal = rows.reduce((s, r) => s + Number(r.valor || 0), 0);
+  const mediaDia = rows.length > 0 ? (totalQtd / rows.length).toFixed(1).replace('.', ',') : '0';
+
+  const badge = $('dailyPaymentsSummaryBadge');
+  if (badge) {
+    badge.textContent = rows.length
+      ? `${totalQtd} pagos • Média ${mediaDia}/dia • ${totalVal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
+      : '0 pagos no período';
+  }
+
+  const maxQtd = Math.max(4, ...rows.map(r => Number(r.qtd || 0)));
+
+  if (dailyPaymentsChartInstance) dailyPaymentsChartInstance.destroy();
+  dailyPaymentsChartInstance = new Chart($('dailyPaymentsChart'), {
+    data: {
+      labels: rows.map(r => `${r.dia} (${DOW_CURTOS[Number(r.dow)] || ''})`),
+      datasets: [
+        {
+          type: 'bar',
+          label: 'Pagamentos confirmados (qtd)',
+          data: rows.map(r => Number(r.qtd || 0)),
+          backgroundColor: 'rgba(16, 185, 129, 0.78)',
+          hoverBackgroundColor: '#10B981',
+          borderRadius: 6,
+          yAxisID: 'yQtd',
+          order: 2
+        },
+        {
+          type: 'line',
+          label: 'Receita Recuperada (R$)',
+          data: rows.map(r => Number(r.valor || 0)),
+          borderColor: '#A78BFA',
+          backgroundColor: 'rgba(167, 139, 250, 0.12)',
+          borderWidth: 2.2,
+          pointRadius: 3.5,
+          pointHoverRadius: 6,
+          pointBackgroundColor: '#8B5CF6',
+          tension: 0.25,
+          yAxisID: 'yVal',
+          order: 1
+        }
+      ]
+    },
+    options: {
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { labels: { color: '#D1D5DB' } },
+        tooltip: {
+          callbacks: {
+            title: ctx => {
+              const idx = ctx[0]?.dataIndex ?? 0;
+              const r = rows[idx];
+              if (!r) return '';
+              return `${r.data_completa} (${DOW_NOMES[Number(r.dow)] || ''})`;
+            },
+            label: ctx => {
+              if (ctx.dataset.yAxisID === 'yVal') {
+                return ` Receita: ${Number(ctx.parsed.y || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`;
+              }
+              return ` Pagamentos: ${ctx.parsed.y} baixa(s)`;
+            },
+            afterBody: ctx => {
+              const idx = ctx[0]?.dataIndex ?? 0;
+              const r = rows[idx];
+              if (!r || totalQtd <= 0) return '';
+              const pct = ((Number(r.qtd || 0) / totalQtd) * 100).toFixed(1);
+              return `Participação no período: ${pct}%`;
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          ticks: { color: '#9CA3AF' },
+          grid: { color: 'rgba(255,255,255,0.04)' }
+        },
+        yQtd: {
+          type: 'linear',
+          position: 'left',
+          beginAtZero: true,
+          suggestedMax: Math.ceil(maxQtd * 1.25),
+          ticks: { color: '#34D399', precision: 0 },
+          grid: { color: 'rgba(255,255,255,0.05)' },
+          title: { display: true, text: 'Pagamentos / dia', color: '#34D399', font: { size: 11 } }
+        },
+        yVal: {
+          type: 'linear',
+          position: 'right',
+          beginAtZero: true,
+          ticks: {
+            color: '#C4B5FD',
+            callback: v => `R$ ${Number(v).toLocaleString('pt-BR')}`
+          },
+          grid: { drawOnChartArea: false },
+          title: { display: true, text: 'Valor Recuperado (R$)', color: '#C4B5FD', font: { size: 11 } }
+        }
+      }
+    }
+  });
+}
+
+$('btnExportDailyPayments').addEventListener('click', () => {
+  const rows = Array.isArray(lastDashboardDataCache?.dailyPayments) ? lastDashboardDataCache.dailyPayments : [];
+  if (!rows.length) {
+    return showToast('Nenhum pagamento confirmado para exportar neste filtro.', 'warning');
+  }
+
+  const totalQtd = rows.reduce((s, r) => s + Number(r.qtd || 0), 0);
+  const totalVal = rows.reduce((s, r) => s + Number(r.valor || 0), 0);
+  let acumuladoQtd = 0;
+
+  const header = [
+    'Data',
+    'Dia da Semana',
+    'Pagamentos Confirmados (Qtd)',
+    'Valor Recuperado (R$)',
+    'Ticket Medio (R$)',
+    'Participacao (%)',
+    'Acumulado (Qtd)'
+  ];
+
+  const csvLines = [header.join(';')];
+
+  for (const r of rows) {
+    const qtd = Number(r.qtd || 0);
+    const val = Number(r.valor || 0);
+    const ticket = qtd > 0 ? val / qtd : 0;
+    const pct = totalQtd > 0 ? (qtd / totalQtd) * 100 : 0;
+    acumuladoQtd += qtd;
+
+    csvLines.push([
+      r.data_completa,
+      DOW_NOMES[Number(r.dow)] || '',
+      qtd,
+      val.toFixed(2).replace('.', ','),
+      ticket.toFixed(2).replace('.', ','),
+      pct.toFixed(1).replace('.', ',') + '%',
+      acumuladoQtd
+    ].join(';'));
+  }
+
+  const ticketGeral = totalQtd > 0 ? totalVal / totalQtd : 0;
+  csvLines.push([
+    'TOTAL',
+    '',
+    totalQtd,
+    totalVal.toFixed(2).replace('.', ','),
+    ticketGeral.toFixed(2).replace('.', ','),
+    '100,0%',
+    totalQtd
+  ].join(';'));
+
+  const csvContent = '\uFEFF' + csvLines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const scopeSlug = currentMonthFilter || 'todos-os-meses';
+  a.href = url;
+  a.download = `pagamentos-por-dia-${scopeSlug}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+
+  showToast(`CSV exportado (${rows.length} dias • ${totalQtd} pagamentos).`, 'success', 3500);
+});
 
 function renderDashboard(data) {
   lastDashboardDataCache = data;

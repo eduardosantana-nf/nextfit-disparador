@@ -890,6 +890,53 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       ORDER BY 1, 2
     `, params);
 
+    const dailyPaymentsRes = await pool.query(`
+      WITH filtered AS (
+        SELECT
+          *,
+          COALESCE(
+            NULLIF(NULLIF(TRIM(id_cadastro), ''), '-'),
+            telefone
+          ) || '_' || TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') AS chave_fatura
+        FROM dispatch_logs
+        WHERE ${dateFilter} ${batchCondition} ${monthCondition}
+      ),
+      faturas_pagas AS (
+        SELECT
+          chave_fatura,
+          MAX(valor_recuperado) FILTER (WHERE recuperado = TRUE) AS valor_rec,
+          MIN(
+            CASE
+              WHEN data_pagamento IS NOT NULL
+                AND EXTRACT(HOUR FROM (data_pagamento AT TIME ZONE 'UTC')) = 0
+                AND EXTRACT(MINUTE FROM (data_pagamento AT TIME ZONE 'UTC')) = 0
+                AND EXTRACT(SECOND FROM (data_pagamento AT TIME ZONE 'UTC')) = 0
+                THEN (data_pagamento AT TIME ZONE 'UTC')
+              WHEN data_pagamento IS NOT NULL
+                THEN (data_pagamento AT TIME ZONE 'America/Sao_Paulo')
+              WHEN detectado_em IS NOT NULL
+                THEN (detectado_em AT TIME ZONE 'America/Sao_Paulo')
+              ELSE (enviado_em AT TIME ZONE 'America/Sao_Paulo')
+            END
+          ) AS ts_pag
+        FROM filtered
+        WHERE (status = 'enviado' OR status IS NULL)
+          AND recuperado = TRUE
+        GROUP BY chave_fatura
+      )
+      SELECT
+        TO_CHAR(ts_pag, 'DD/MM') AS dia,
+        TO_CHAR(ts_pag, 'DD/MM/YYYY') AS data_completa,
+        TO_CHAR(ts_pag, 'YYYY-MM-DD') AS data_ord,
+        EXTRACT(DOW FROM ts_pag)::int AS dow,
+        COUNT(*)::int AS qtd,
+        COALESCE(SUM(valor_rec), 0)::float AS valor
+      FROM faturas_pagas
+      WHERE ts_pag IS NOT NULL
+      GROUP BY dia, data_completa, data_ord, dow
+      ORDER BY data_ord ASC
+    `, params);
+
     const hourlyBuckets = Array.from({ length: 24 }, (_, h) => ({
       hora: h,
       label: `${String(h).padStart(2, '0')}h`,
@@ -922,7 +969,9 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       topErrors: errorsRes.rows,
       batches: batchesRes.rows,
       heatmapMatrix: heatmapRes.rows,
-      hourlyDistribution
+      hourlyDistribution,
+      dailyPayments: dailyPaymentsRes.rows,
+      totalPagosHorarios: totalPagosHorarios
     };
   }
 
@@ -936,7 +985,9 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
     topErrors: [],
     batches: [],
     heatmapMatrix: [],
-    hourlyDistribution: []
+    hourlyDistribution: [],
+    dailyPayments: [],
+    totalPagosHorarios: 0
   };
 }
 
