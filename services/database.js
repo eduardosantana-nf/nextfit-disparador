@@ -43,8 +43,8 @@ const TEMPLATE_NAME_SQL = `
     WHEN '6ac7a9f6f82681ddc2797c4b' THEN 'm19_cancelado_33dias'
     WHEN '6ac7aa1ee7e13defda18d991' THEN 'm20_cancelado_36dias'
     WHEN '6ac7aac676b244e72033e159' THEN 'm21_cancelado_39dias'
-    WHEN '6ac7aafd78b8e45dbebe1781' THEN 'm22_cancelado_40dias'
     WHEN '6af31f6dd861ae6b8b743bb6' THEN 'm26_cancelado_debito_multa'
+    WHEN '6b229f9c96fe113f093bf194' THEN 'm30_reativacao_cancelados'
     WHEN '' THEN '—'
     ELSE COALESCE(b.dialog_label, l.dialog_id)
   END

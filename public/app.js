@@ -814,7 +814,8 @@ const LEGACY_TEMPLATE_NAMES = {
   '6ac7aa1ee7e13defda18d991': 'm20_cancelado_36dias',
   '6ac7aac676b244e72033e159': 'm21_cancelado_39dias',
   '6ac7aafd78b8e45dbebe1781': 'm22_cancelado_40dias',
-  '6af31f6dd861ae6b8b743bb6': 'm26_cancelado_debito_multa'
+  '6af31f6dd861ae6b8b743bb6': 'm26_cancelado_debito_multa',
+  '6b229f9c96fe113f093bf194': 'm30_reativacao_cancelados'
 };
 
 function resolveTemplateCode(dialogId) {
