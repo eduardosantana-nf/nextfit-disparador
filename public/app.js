@@ -807,6 +807,7 @@ const LEGACY_TEMPLATE_NAMES = {
   '6ac7a3f166c0640f48f3bc25': 'm16_bloqueado_29dias',
   '6b2138158f31b6589c884327': 'm27_bloqueado_hoje',
   '6b2177acff8bcf1c01982b95': 'm28_evite_cancelamento',
+  '6b228bcdfef6171a3ffea872': 'm29_bloqueado_ultima_chance',
   '6ac7a4394db4a0bd69100382': 'm17_cancelado_30dias',
   '6ac7a468f96bb337c581c17f': 'm18_cancelado_32dias',
   '6ac7a9f6f82681ddc2797c4b': 'm19_cancelado_33dias',
@@ -1023,6 +1024,13 @@ function render() {
   $('cnt-sem_fatura').textContent = cntSemFatura;
   $('cnt-erro').textContent = cntErr;
   if ($('navQueueBadge')) $('navQueueBadge').textContent = cntFila;
+
+  const btnRetryDup = $('btnRetryAllDuplicates');
+  if (btnRetryDup) {
+    const showDupBtn = currentSection === 'operacao' && currentTab === 'duplicado' && cntDup > 0;
+    btnRetryDup.classList.toggle('hidden', !showDupBtn);
+    btnRetryDup.textContent = `Reenviar todos (${cntDup})`;
+  }
 
   const badge = $('queueStateBadge');
   badge.className = `badge ${snapshot.status}`;
@@ -2298,6 +2306,38 @@ window.discardSheet = async id => {
 window.retryItem = async id => {
   await fetch(`/api/queue/retry/${id}`, { method: 'POST' });
 };
+
+$('btnRetryAllDuplicates')?.addEventListener('click', async () => {
+  const sessionItems = isCurrentMonthActive() ? snapshot.items : [];
+  const dupItems = sessionItems.filter(i => i.status === 'duplicado');
+  if (!dupItems.length) {
+    return showToast('Nenhum contato duplicado na sessão atual.', 'info');
+  }
+
+  const ok = await showConfirmModal({
+    title: 'Reenviar Todos os Duplicados',
+    message: `Deseja mover todos os ${dupItems.length} contatos duplicados desta sessão para a fila de disparos?`,
+    confirmText: `Reenviar Todos (${dupItems.length})`
+  });
+  if (!ok) return;
+
+  const btn = $('btnRetryAllDuplicates');
+  btn.disabled = true;
+  btn.textContent = 'Reenviando...';
+
+  try {
+    const res = await fetch('/api/queue/retry-duplicates', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao reenviar duplicados.');
+
+    showToast(`${data.reenviados} contatos duplicados movidos para a fila de disparos!`, 'success', 4500);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    render();
+  }
+});
 
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => {

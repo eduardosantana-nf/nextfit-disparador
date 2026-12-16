@@ -50,6 +50,7 @@ const DIALOG_CATALOG = [
   { id: '6ac7a3f166c0640f48f3bc25', code: 'm16_bloqueado_29dias', label: 'm16_bloqueado_29dias (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
   { id: '6b2138158f31b6589c884327', code: 'm27_bloqueado_hoje', label: 'm27_bloqueado_hoje (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
   { id: '6b2177acff8bcf1c01982b95', code: 'm28_evite_cancelamento', label: 'm28_evite_cancelamento (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
+  { id: '6b228bcdfef6171a3ffea872', code: 'm29_bloqueado_ultima_chance', label: 'm29_bloqueado_ultima_chance (Bloqueado)', categoria: 'bloqueado', filtroSugerido: '', previewTemplate: PREVIEW_BLOQUEADO },
 
   { id: '6ac7a4394db4a0bd69100382', code: 'm17_cancelado_30dias', label: 'm17_cancelado_30dias (Cancelado)', categoria: 'cancelado', filtroSugerido: 'cancelado', previewTemplate: PREVIEW_CANCELADO },
   { id: '6ac7a468f96bb337c581c17f', code: 'm18_cancelado_32dias', label: 'm18_cancelado_32dias (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO },

@@ -737,6 +737,38 @@ app.post('/api/queue/retry/:id', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/queue/retry-duplicates', requireAuth, async (req, res) => {
+  try {
+    const snap = queue.getSnapshot();
+    const duplicados = (snap.items || []).filter(i => i.status === 'duplicado');
+    if (!duplicados.length) {
+      return res.status(400).json({ ok: false, error: 'Nenhum contato duplicado na sessão atual.' });
+    }
+
+    let reenviados = 0;
+    const erros = [];
+    for (const item of duplicados) {
+      try {
+        await queue.retryItem(item.id, true);
+        reenviados++;
+      } catch (err) {
+        erros.push(err.message);
+      }
+    }
+
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'REENVIO_DUPLICADOS_LOTE',
+      detalhes: `${reenviados} de ${duplicados.length} duplicados reenviados para a fila.`
+    });
+
+    res.json({ ok: true, total: duplicados.length, reenviados, erros });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/search', requireAuth, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
