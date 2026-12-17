@@ -226,7 +226,7 @@ function calcularDiasAposVencimento(dataVencimento) {
   return diffDias === 1 ? '1 dia' : `${diffDias} dias`;
 }
 
-async function obterLinkPagamento(codigoCadastro) {
+async function buscarFaturaAberta(codigoCadastro) {
   const token = await getValidToken();
 
   const filter = JSON.stringify([
@@ -248,7 +248,7 @@ async function obterLinkPagamento(codigoCadastro) {
 
   if (resListar.status === 401) {
     await refreshAccessToken();
-    return obterLinkPagamento(codigoCadastro);
+    return buscarFaturaAberta(codigoCadastro);
   }
 
   const dataListar = await resListar.json().catch(() => ({}));
@@ -257,9 +257,8 @@ async function obterLinkPagamento(codigoCadastro) {
   }
 
   const faturas = dataListar.Content || [];
-  const mesAtual = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7); // Ex: "2026-12"
+  const mesAtual = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
 
-  // Ordena da mais antiga para a mais nova para priorizar faturas vencidas (ex: novembro antes de dezembro)
   const faturasElegiveis = faturas
     .filter(f => {
       if (f.Status !== 1) return false;
@@ -273,7 +272,18 @@ async function obterLinkPagamento(codigoCadastro) {
       return String(a.DataVencimento || '').localeCompare(String(b.DataVencimento || ''));
     });
 
-  const faturaAberta = faturasElegiveis[0];
+  return faturasElegiveis[0] || null;
+}
+
+async function obterValorFaturaAberta(codigoCadastro) {
+  const faturaAberta = await buscarFaturaAberta(codigoCadastro);
+  if (!faturaAberta) return null;
+  return faturaAberta.ValorTotal ?? faturaAberta.Valor ?? null;
+}
+
+async function obterLinkPagamento(codigoCadastro) {
+  const token = await getValidToken();
+  const faturaAberta = await buscarFaturaAberta(codigoCadastro);
 
   if (!faturaAberta) {
     const err = new Error(`Nenhuma fatura em aberto (Status 1) encontrada para o cadastro ${codigoCadastro}`);
@@ -588,6 +598,7 @@ module.exports = {
   logoutNextFit,
   getAuthStatus,
   obterLinkPagamento,
+  obterValorFaturaAberta,
   obterValorMulta,
   verificarPagamento,
   obterDadosCliente,

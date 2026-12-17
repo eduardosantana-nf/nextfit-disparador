@@ -769,6 +769,44 @@ app.post('/api/queue/retry/:id', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/queue/retry-duplicates', requireAuth, async (req, res) => {
+  try {
+    const snap = queue.getSnapshot();
+    const duplicados = (snap.items || []).filter(i => i.status === 'duplicado');
+    if (!duplicados.length) {
+      return res.status(400).json({ ok: false, error: 'Nenhum contato duplicado na sessão atual.' });
+    }
+
+    let reenviados = 0;
+    let bloqueadosAdm = 0;
+    let semFatura = 0;
+    const erros = [];
+
+    for (const item of duplicados) {
+      try {
+        const updated = await queue.retryItem(item.id, true);
+        if (updated?.status === 'enviado') reenviados++;
+        else if (updated?.status === 'nao_cobrar') bloqueadosAdm++;
+        else if (updated?.status === 'sem_fatura') semFatura++;
+        else if (updated?.status === 'erro') erros.push(updated.erro || 'Erro no envio');
+      } catch (err) {
+        erros.push(err.message);
+      }
+    }
+
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'REENVIO_DUPLICADOS_LOTE',
+      detalhes: `${reenviados}/${duplicados.length} enviados (${bloqueadosAdm} bloqueados ADM, ${semFatura} sem fatura, ${erros.length} erros).`
+    });
+
+    res.json({ ok: true, total: duplicados.length, reenviados, bloqueadosAdm, semFatura, erros });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get('/api/search', requireAuth, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();

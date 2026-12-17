@@ -264,9 +264,15 @@ async function prepareSheet(sheet) {
         continue;
       }
 
-      // 2. Barreira @naocobrarautomaticamente no Painel ADM
+      // 2. Barreira @naocobrarautomaticamente no Painel ADM (mês do filtro global)
       const tagCheck = await nextfit.verificarTagNaoCobrar(item.idCadastro, item.options?.mesReferencia || null);
       if (tagCheck.bloqueado) {
+        if (!item.valor || item.valor === '0,00') {
+          const valorAberta = await nextfit.obterValorFaturaAberta(item.idCadastro).catch(() => null);
+          if (valorAberta !== null && valorAberta !== undefined) {
+            item.valor = formatarValor(valorAberta);
+          }
+        }
         const mesRefFmt = tagCheck.mesRef ? `${tagCheck.mesRef.slice(5, 7)}/${tagCheck.mesRef.slice(0, 4)}` : '';
         item.status = 'nao_cobrar';
         item.ultimoEnvio = new Date().toISOString();
@@ -293,6 +299,15 @@ async function prepareSheet(sheet) {
       // 3. Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)
       const existing = await db.findLastSentByPhone(item.telefone, item.dialogId, item.idCadastro);
       if (existing) {
+        const valorExistFmt = existing.valor ? formatarValor(existing.valor) : '0,00';
+        if (valorExistFmt !== '0,00') {
+          item.valor = valorExistFmt;
+        } else {
+          const valorAberta = await nextfit.obterValorFaturaAberta(item.idCadastro).catch(() => null);
+          if (valorAberta !== null && valorAberta !== undefined) {
+            item.valor = formatarValor(valorAberta);
+          }
+        }
         item.status = 'duplicado';
         item.ultimoEnvio = existing.enviado_em;
         item.chatId = existing.chat_id;

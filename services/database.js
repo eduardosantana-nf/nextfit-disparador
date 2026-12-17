@@ -37,6 +37,7 @@ const TEMPLATE_NAME_SQL = `
     WHEN '6ac7a3f166c0640f48f3bc25' THEN 'm16_bloqueado_29dias'
     WHEN '6b2138158f31b6589c884327' THEN 'm27_bloqueado_hoje'
     WHEN '6b2177acff8bcf1c01982b95' THEN 'm28_evite_cancelamento'
+    WHEN '6b228bcdfef6171a3ffea872' THEN 'm29_bloqueado_ultima_chance'
     WHEN '6ac7a4394db4a0bd69100382' THEN 'm17_cancelado_30dias'
     WHEN '6ac7a468f96bb337c581c17f' THEN 'm18_cancelado_32dias'
     WHEN '6ac7a9f6f82681ddc2797c4b' THEN 'm19_cancelado_33dias'
@@ -44,6 +45,7 @@ const TEMPLATE_NAME_SQL = `
     WHEN '6ac7aac676b244e72033e159' THEN 'm21_cancelado_39dias'
     WHEN '6ac7aafd78b8e45dbebe1781' THEN 'm22_cancelado_40dias'
     WHEN '6af31f6dd861ae6b8b743bb6' THEN 'm26_cancelado_debito_multa'
+    WHEN '6b229f9c96fe113f093bf194' THEN 'm30_reativacao_cancelados'
     WHEN '' THEN '—'
     ELSE COALESCE(b.dialog_label, l.dialog_id)
   END
