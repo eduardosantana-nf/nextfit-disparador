@@ -30,7 +30,7 @@ function addSSEClient(res) {
 }
 
 function getSnapshot() {
-  const counts = { na_fila: 0, processando: 0, enviado: 0, duplicado: 0, sem_fatura: 0, erro: 0, preparando: 0 };
+  const counts = { na_fila: 0, processando: 0, enviado: 0, duplicado: 0, sem_fatura: 0, nao_cobrar: 0, erro: 0, preparando: 0 };
   for (const item of state.items) {
     if (counts[item.status] !== undefined) counts[item.status]++;
   }
@@ -47,7 +47,10 @@ function getSnapshot() {
       status: s.status,
       dialogId: s.dialogId,
       dialogLabel: s.dialogLabel,
-      filtro: s.options?.filtro || 'todos'
+      filtro: s.options?.filtro || 'todos',
+      dataPrevInicio: s.options?.dataCancelamentoInicio || null,
+      dataPrevFim: s.options?.dataCancelamentoFim || null,
+      totalElegiveis: s.options?.totalFiltrado || s.total
     })),
     counts,
     countdown: state.countdown,
@@ -69,7 +72,7 @@ function extrairIdCadastro(row) {
   return match ? match[1] : '';
 }
 
-function extrairDataMulta(row) {
+function extrairDataPrevisaoISO(row) {
   const keyPrev = Object.keys(row).find(k => {
     const normKey = k
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -79,22 +82,17 @@ function extrairDataMulta(row) {
   const valor = keyPrev ? row[keyPrev] : '';
   if (valor === null || valor === undefined || valor === '') return '';
 
-  // Data serial do Excel (ex: 46364)
   if (typeof valor === 'number' && valor > 20000) {
     const dt = new Date(Math.round((valor - 25569) * 86400 * 1000));
-    const [ano, mes, dia] = dt.toISOString().slice(0, 10).split('-');
-    return `${dia}/${mes}/${ano}`;
+    return dt.toISOString().slice(0, 10);
   }
 
   const str = String(valor).trim();
-
-  // Formato ISO: YYYY-MM-DD
   const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (iso) {
-    return `${iso[3].padStart(2, '0')}/${iso[2].padStart(2, '0')}/${iso[1]}`;
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
   }
 
-  // Formato com barra: MM/DD/YYYY (padrão da planilha) ou DD/MM/YYYY
   const slash = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (slash) {
     const p1 = parseInt(slash[1], 10);
@@ -102,10 +100,17 @@ function extrairDataMulta(row) {
     const ano = slash[3];
     const mes = p1 > 12 ? p2 : p1;
     const dia = p1 > 12 ? p1 : p2;
-    return `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`;
+    return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
   }
 
-  return str;
+  return '';
+}
+
+function extrairDataMulta(row) {
+  const iso = extrairDataPrevisaoISO(row);
+  if (!iso) return '';
+  const [ano, mes, dia] = iso.split('-');
+  return `${dia}/${mes}/${ano}`;
 }
 
 async function enqueueSheet(fileName, rows, options) {
@@ -183,6 +188,7 @@ async function enqueueSheet(fileName, rows, options) {
       valor: formatarValor(row.valortotalfatura || row.valor),
       valorMulta: null,
       dataMulta: extrairDataMulta(row),
+      dataPrevisaoISO: extrairDataPrevisaoISO(row),
       diasAposVencimento: null,
       linkPagamento: null,
       status: 'preparando',
@@ -199,7 +205,7 @@ async function enqueueSheet(fileName, rows, options) {
     };
   });
 
-  state.items = state.items.filter(i => i.status !== 'duplicado' && i.status !== 'sem_fatura');
+  state.items = state.items.filter(i => !['duplicado', 'sem_fatura', 'nao_cobrar'].includes(i.status));
 
   state.sheets.push(sheet);
   state.items.push(...newItems);
@@ -237,6 +243,7 @@ async function prepareSheet(sheet) {
       const optedOut = await db.isPhoneOptedOut(item.telefone);
       if (optedOut) {
         item.status = 'erro';
+        item.ultimoEnvio = new Date().toISOString();
         item.erro = 'Bloqueado pela lista de Opt-out / Oposição LGPD (Art. 18)';
         await db.saveLog({
           telefone: item.telefone,
@@ -244,6 +251,10 @@ async function prepareSheet(sheet) {
           nome_fantasia: '',
           id_cadastro: item.idCadastro,
           valor: item.valor,
+          dialog_id: item.dialogId || null,
+          batch_id: item.sheetId || null,
+          batch_nome: item.sheetName || null,
+          data_previsao_cancelamento: item.dataPrevisaoISO || null,
           status: 'erro',
           erro: item.erro,
           operador: item.options.operador
@@ -253,7 +264,33 @@ async function prepareSheet(sheet) {
         continue;
       }
 
-      // 2. Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)
+      // 2. Barreira @naocobrarautomaticamente no Painel ADM
+      const tagCheck = await nextfit.verificarTagNaoCobrar(item.idCadastro, item.options?.mesReferencia || null);
+      if (tagCheck.bloqueado) {
+        const mesRefFmt = tagCheck.mesRef ? `${tagCheck.mesRef.slice(5, 7)}/${tagCheck.mesRef.slice(0, 4)}` : '';
+        item.status = 'nao_cobrar';
+        item.ultimoEnvio = new Date().toISOString();
+        item.erro = `Tag @naocobrarautomaticamente ativa no ADM${mesRefFmt ? ` (${mesRefFmt})` : ''}${tagCheck.trecho ? `: "${tagCheck.trecho}"` : ''}`;
+        await db.saveLog({
+          telefone: item.telefone,
+          nome: item.nome,
+          nome_fantasia: item.nomeFantasia,
+          id_cadastro: item.idCadastro,
+          valor: item.valor,
+          dialog_id: item.dialogId || null,
+          batch_id: item.sheetId || null,
+          batch_nome: item.sheetName || null,
+          data_previsao_cancelamento: item.dataPrevisaoISO || null,
+          status: 'nao_cobrar',
+          erro: item.erro,
+          operador: item.options.operador
+        });
+        sheet.preparedCount++;
+        broadcast();
+        continue;
+      }
+
+      // 3. Checa duplicidade (apenas status = 'enviado' para este mesmo template no mês)
       const existing = await db.findLastSentByPhone(item.telefone, item.dialogId, item.idCadastro);
       if (existing) {
         item.status = 'duplicado';
@@ -284,6 +321,7 @@ async function prepareSheet(sheet) {
     } catch (err) {
       const isNoInvoice = err.code === 'NO_OPEN_INVOICE' || String(err.message || '').startsWith('Nenhuma fatura em aberto');
       item.status = isNoInvoice ? 'sem_fatura' : 'erro';
+      item.ultimoEnvio = new Date().toISOString();
       item.erro = err.message || 'Erro ao gerar link';
       await db.saveLog({
         telefone: item.telefone || item.telefoneRaw,
@@ -291,6 +329,10 @@ async function prepareSheet(sheet) {
         nome_fantasia: item.nomeFantasia,
         id_cadastro: item.idCadastro,
         valor: item.valor,
+        dialog_id: item.dialogId || null,
+        batch_id: item.sheetId || null,
+        batch_nome: item.sheetName || null,
+        data_previsao_cancelamento: item.dataPrevisaoISO || null,
         status: item.status,
         erro: item.erro,
         operador: item.options.operador
@@ -321,7 +363,11 @@ async function approveSheet(sheetId) {
     filtro: sheet.options?.filtro || 'todos',
     dialogId: sheet.dialogId,
     dialogLabel: sheet.dialogLabel,
-    operador: sheet.options?.operador || null
+    operador: sheet.options?.operador || null,
+    dataPrevInicio: sheet.options?.dataCancelamentoInicio || null,
+    dataPrevFim: sheet.options?.dataCancelamentoFim || null,
+    totalElegiveis: sheet.options?.totalFiltrado || sheet.total,
+    totalCarregado: sheet.total
   }).catch(err => console.warn('[COHORT] Aviso ao salvar lote:', err.message));
 
   sheet.status = 'aprovada';
@@ -383,6 +429,31 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       throw new Error('Disparo bloqueado: titular registrado na lista de Opt-out LGPD.');
     }
 
+    const tagCheck = await nextfit.verificarTagNaoCobrar(item.idCadastro, item.options?.mesReferencia || null);
+      if (tagCheck.bloqueado) {
+        const mesRefFmt = tagCheck.mesRef ? `${tagCheck.mesRef.slice(5, 7)}/${tagCheck.mesRef.slice(0, 4)}` : '';
+        item.status = 'nao_cobrar';
+        item.ultimoEnvio = new Date().toISOString();
+        item.erro = `Tag @naocobrarautomaticamente ativa no ADM${mesRefFmt ? ` (${mesRefFmt})` : ''}${tagCheck.trecho ? `: "${tagCheck.trecho}"` : ''}`;
+      await db.saveLog({
+        telefone: item.telefone,
+        nome: item.nome,
+        nome_fantasia: item.nomeFantasia,
+        id_cadastro: item.idCadastro,
+        valor: item.valor,
+        link_pagamento: item.linkPagamento,
+        dialog_id: item.dialogId || null,
+        batch_id: item.sheetId || null,
+        batch_nome: item.sheetName || null,
+        data_previsao_cancelamento: item.dataPrevisaoISO || null,
+        status: 'nao_cobrar',
+        erro: item.erro,
+        operador: item.options.operador
+      });
+      broadcast();
+      return false;
+    }
+
     const result = await chatguru.dispararContato({
       numero: item.telefone,
       nome: item.nome,
@@ -418,6 +489,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       operador: item.options.operador,
       batch_id: item.sheetId,
       batch_nome: item.sheetName,
+      data_previsao_cancelamento: item.dataPrevisaoISO || null,
       tag_inadimplente_aplicada: Boolean(result.tagInadimplenteAplicada)
     });
 
@@ -426,6 +498,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
   } catch (err) {
     const isNoInvoice = err.code === 'NO_OPEN_INVOICE' || String(err.message || '').startsWith('Nenhuma fatura em aberto');
     item.status = isNoInvoice ? 'sem_fatura' : 'erro';
+    item.ultimoEnvio = new Date().toISOString();
     item.erro = err.message || 'Erro desconhecido';
     await db.saveLog({
       telefone: item.telefone || item.telefoneRaw,
@@ -436,7 +509,11 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       link_pagamento: item.linkPagamento,
       status: item.status,
       erro: item.erro,
-      operador: item.options.operador
+      operador: item.options.operador,
+      dialog_id: item.dialogId || null,
+      batch_id: item.sheetId || null,
+      batch_nome: item.sheetName || null,
+      data_previsao_cancelamento: item.dataPrevisaoISO || null
     });
     broadcast();
     return false;

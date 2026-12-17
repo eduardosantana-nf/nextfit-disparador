@@ -624,10 +624,11 @@ async function buscarClientesBI({ filtroStatus = 'todos' } = {}, retry = true) {
   const mwcToken = await obterMwcToken(token, reportId, datasetId);
 
   const mapaEtapas = {
-    todos: ["'SOMENTE LEITURA'", "'BLOQUEADO'", "'CANCELADOS MES'"],
+    todos: ["'SOMENTE LEITURA'", "'BLOQUEADO'", "'CANCELADOS MES'", "'CANCELAMENTO ESTIMADO'"],
     somente_leitura: ["'SOMENTE LEITURA'"],
     bloqueado: ["'BLOQUEADO'"],
-    cancelado: ["'CANCELADOS MES'"]
+    cancelado: ["'CANCELADOS MES'"],
+    cancelamento_estimado: ["'CANCELAMENTO ESTIMADO'"]
   };
 
   const etapasSelecionadas = mapaEtapas[filtroStatus] || mapaEtapas.todos;

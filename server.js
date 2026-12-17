@@ -184,8 +184,26 @@ app.post('/api/powerbi/sync', requireAuth, async (req, res) => {
       todos: 'Todos',
       somente_leitura: 'Somente leitura',
       bloqueado: 'Bloqueados',
-      cancelado: 'Cancelados mês'
+      cancelado: 'Cancelados mês',
+      cancelamento_estimado: 'Cancelamento estimado'
     };
+    const dataInicio = String(req.body.dataCancelamentoInicio || '').trim();
+    const dataFim = String(req.body.dataCancelamentoFim || '').trim();
+    const fmtCurta = iso => {
+      const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      return m ? `${m[3]}/${m[2]}` : iso;
+    };
+    let sufixoPrev = '';
+    if (dataInicio && dataFim) {
+      sufixoPrev = dataInicio === dataFim
+        ? ` • Prev. ${fmtCurta(dataInicio)}`
+        : ` • Prev. ${fmtCurta(dataInicio)}-${fmtCurta(dataFim)}`;
+    } else if (dataInicio) {
+      sufixoPrev = ` • Prev. >= ${fmtCurta(dataInicio)}`;
+    } else if (dataFim) {
+      sufixoPrev = ` • Prev. <= ${fmtCurta(dataFim)}`;
+    }
+
     const dataHora = new Date().toLocaleString('pt-BR', {
       timeZone: 'America/Sao_Paulo',
       day: '2-digit',
@@ -193,7 +211,7 @@ app.post('/api/powerbi/sync', requireAuth, async (req, res) => {
       hour: '2-digit',
       minute: '2-digit'
     });
-    const nomeLote = `PowerBI • ${mapaFiltro[filtro] || filtro} (${dataHora})`;
+    const nomeLote = `PowerBI • ${mapaFiltro[filtro] || filtro}${sufixoPrev} (${dataHora})`;
 
     const rawRows = await powerbi.buscarClientesBI({ filtroStatus: filtro });
     const rows = aplicarFiltrosPlanilha(rawRows, req.body);
@@ -216,12 +234,18 @@ app.post('/api/powerbi/sync', requireAuth, async (req, res) => {
     }
 
     const result = await queue.enqueueSheet(nomeLote, rows, {
+      mesReferencia: /^\d{4}-\d{2}$/.test(String(req.body.mesReferencia || '').trim())
+        ? String(req.body.mesReferencia).trim()
+        : null,
       origem: 'powerbi',
       agenteId: req.body.agenteId || AGENTES[0].id,
       tag: req.body.tag || '',
       filtro,
       dialogId,
       lote: req.body.lote || 0,
+      dataCancelamentoInicio: String(req.body.dataCancelamentoInicio || '').trim() || null,
+      dataCancelamentoFim: String(req.body.dataCancelamentoFim || '').trim() || null,
+      totalFiltrado: rows.length,
       operador: nextfit.getAuthStatus().userEmail
     });
 
@@ -274,10 +298,11 @@ function aplicarFiltrosPlanilha(rows, body) {
   });
 
   const filtro = body.filtro || 'todos';
-  if (['somente_leitura', 'bloqueado', 'cancelado'].includes(filtro)) {
+  if (['somente_leitura', 'bloqueado', 'cancelado', 'cancelamento_estimado'].includes(filtro)) {
     filtradas = filtradas.filter(row => {
       // Quando vem do Power BI, a etapa já foi filtrada via ETAPAS.etapas na query QES
       if (row.__fromEtapasBI) return true;
+      if (filtro === 'cancelamento_estimado') return true;
 
       const keyStatus = Object.keys(row).find(k => k.trim().toLowerCase() === 'status');
       const statusBruto = keyStatus ? row[keyStatus] : '';
@@ -377,7 +402,8 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
       todos: 'Todos',
       somente_leitura: 'Somente leitura',
       bloqueado: 'Bloqueados',
-      cancelado: 'Cancelados mês'
+      cancelado: 'Cancelados mês',
+      cancelamento_estimado: 'Cancelamento estimado'
     };
 
     rows = aplicarFiltrosPlanilha(rows, req.body);
@@ -387,11 +413,17 @@ app.post('/api/upload', requireAuth, upload.single('file'), async (req, res) => 
     }
 
     const result = await queue.enqueueSheet(req.file.originalname, rows, {
+      mesReferencia: /^\d{4}-\d{2}$/.test(String(req.body.mesReferencia || '').trim())
+        ? String(req.body.mesReferencia).trim()
+        : null,
       agenteId: req.body.agenteId || AGENTES[0].id,
       tag: req.body.tag || '',
       filtro,
       dialogId,
       lote: req.body.lote || 0,
+      dataCancelamentoInicio: String(req.body.dataCancelamentoInicio || '').trim() || null,
+      dataCancelamentoFim: String(req.body.dataCancelamentoFim || '').trim() || null,
+      totalFiltrado: rows.length,
       operador: nextfit.getAuthStatus().userEmail
     });
 
@@ -734,38 +766,6 @@ app.post('/api/queue/retry/:id', requireAuth, async (req, res) => {
     res.json({ ok: true, item });
   } catch (err) {
     res.status(400).json({ ok: false, error: err.message });
-  }
-});
-
-app.post('/api/queue/retry-duplicates', requireAuth, async (req, res) => {
-  try {
-    const snap = queue.getSnapshot();
-    const duplicados = (snap.items || []).filter(i => i.status === 'duplicado');
-    if (!duplicados.length) {
-      return res.status(400).json({ ok: false, error: 'Nenhum contato duplicado na sessão atual.' });
-    }
-
-    let reenviados = 0;
-    const erros = [];
-    for (const item of duplicados) {
-      try {
-        await queue.retryItem(item.id, true);
-        reenviados++;
-      } catch (err) {
-        erros.push(err.message);
-      }
-    }
-
-    await db.recordAuditLog({
-      operador: req.operator.email,
-      ip: req.operator.ip,
-      acao: 'REENVIO_DUPLICADOS_LOTE',
-      detalhes: `${reenviados} de ${duplicados.length} duplicados reenviados para a fila.`
-    });
-
-    res.json({ ok: true, total: duplicados.length, reenviados, erros });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
   }
 });
 

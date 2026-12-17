@@ -37,14 +37,13 @@ const TEMPLATE_NAME_SQL = `
     WHEN '6ac7a3f166c0640f48f3bc25' THEN 'm16_bloqueado_29dias'
     WHEN '6b2138158f31b6589c884327' THEN 'm27_bloqueado_hoje'
     WHEN '6b2177acff8bcf1c01982b95' THEN 'm28_evite_cancelamento'
-    WHEN '6b228bcdfef6171a3ffea872' THEN 'm29_bloqueado_ultima_chance'
     WHEN '6ac7a4394db4a0bd69100382' THEN 'm17_cancelado_30dias'
     WHEN '6ac7a468f96bb337c581c17f' THEN 'm18_cancelado_32dias'
     WHEN '6ac7a9f6f82681ddc2797c4b' THEN 'm19_cancelado_33dias'
     WHEN '6ac7aa1ee7e13defda18d991' THEN 'm20_cancelado_36dias'
     WHEN '6ac7aac676b244e72033e159' THEN 'm21_cancelado_39dias'
+    WHEN '6ac7aafd78b8e45dbebe1781' THEN 'm22_cancelado_40dias'
     WHEN '6af31f6dd861ae6b8b743bb6' THEN 'm26_cancelado_debito_multa'
-    WHEN '6b229f9c96fe113f093bf194' THEN 'm30_reativacao_cancelados'
     WHEN '' THEN '—'
     ELSE COALESCE(b.dialog_label, l.dialog_id)
   END
@@ -73,6 +72,11 @@ async function getCohortStats(month = null) {
         ) AS cohort_nome,
         ${TEMPLATE_NAME_SQL} AS template_label,
         COALESCE(b.filtro, '—') AS filtro,
+        b.data_prev_inicio,
+        b.data_prev_fim,
+        b.total_elegiveis,
+        b.total_carregado,
+        NULLIF(TRIM(l.data_previsao_cancelamento), '') AS data_prev_canc,
         l.enviado_em,
         l.recuperado,
         l.valor_num,
@@ -88,6 +92,13 @@ async function getCohortStats(month = null) {
       MAX(cohort_nome) AS cohort_nome,
       MAX(template_label) AS template_label,
       MAX(filtro) AS filtro,
+      MAX(data_prev_inicio) AS data_prev_inicio,
+      MAX(data_prev_fim) AS data_prev_fim,
+      MAX(total_elegiveis)::int AS total_elegiveis,
+      MAX(total_carregado)::int AS total_carregado,
+      MIN(data_prev_canc) AS prev_canc_min,
+      MAX(data_prev_canc) AS prev_canc_max,
+      COUNT(DISTINCT data_prev_canc)::int AS prev_canc_datas_qtd,
       MIN(enviado_em) AS iniciado_em,
       COUNT(*)::int AS disparados,
       COALESCE(SUM(valor_num), 0)::float AS valor_cobrado,
@@ -144,6 +155,7 @@ async function getCohortBatchDetails(cohortId) {
     `SELECT
        l.id, l.id_cadastro, l.nome, l.nome_fantasia, l.telefone, l.valor, l.valor_num,
        l.status, l.pago, l.recuperado, l.enviado_em, l.data_pagamento, l.valor_recuperado, l.chat_id,
+       l.data_previsao_cancelamento,
        CASE
          WHEN l.recuperado = TRUE THEN ${ELAPSED_DAYS_SQL}
          ELSE NULL
@@ -224,6 +236,11 @@ async function initDB() {
 
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS batch_id VARCHAR(40);
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS batch_nome TEXT;
+      ALTER TABLE dispatch_batches ADD COLUMN IF NOT EXISTS data_prev_inicio VARCHAR(10);
+      ALTER TABLE dispatch_batches ADD COLUMN IF NOT EXISTS data_prev_fim VARCHAR(10);
+      ALTER TABLE dispatch_batches ADD COLUMN IF NOT EXISTS total_elegiveis INT DEFAULT 0;
+      ALTER TABLE dispatch_batches ADD COLUMN IF NOT EXISTS total_carregado INT DEFAULT 0;
+      ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS data_previsao_cancelamento VARCHAR(10);
       CREATE INDEX IF NOT EXISTS idx_dispatch_batch_id ON dispatch_logs (batch_id);
 
       ALTER TABLE dispatch_logs ADD COLUMN IF NOT EXISTS tag_inadimplente_aplicada BOOLEAN DEFAULT FALSE;
@@ -467,44 +484,6 @@ async function getSentPhonesSet(telefones, dialogId = null) {
   return set;
 }
 
-
-async function saveLog(entry) {
-  const status = entry.status || 'enviado';
-  const valorNum = parseValorNum(entry.valor);
-
-  if (pool) {
-    await pool.query(
-      `INSERT INTO dispatch_logs
-        (telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador, batch_id, batch_nome, tag_inadimplente_aplicada)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
-      [
-        entry.telefone || '',
-        entry.nome || 'Cliente',
-        entry.nome_fantasia || '',
-        entry.id_cadastro || '',
-        entry.fatura_id || null,
-        entry.valor || '0,00',
-        valorNum,
-        entry.link_pagamento || null,
-        entry.dialog_id || null,
-        entry.chat_id || null,
-        entry.agente_id || null,
-        entry.tag || null,
-        status,
-        entry.erro || null,
-        entry.operador || null,
-        entry.batch_id || null,
-        entry.batch_nome || null,
-        Boolean(entry.tag_inadimplente_aplicada)
-      ]
-    );
-    return;
-  }
-  const logs = readLocal();
-  logs.push({ ...entry, status, valor_num: valorNum, pago: false, recuperado: false, enviado_em: new Date().toISOString() });
-  writeLocal(logs);
-}
-
 // Busca APENAS disparos com sucesso que ainda NÃO foram marcados como pagos
 async function getPendingPaymentChecks(batchId = null, month = null) {
   if (pool) {
@@ -601,12 +580,19 @@ async function getPaidRecordsToRecalibrate(month = null) {
 async function saveDispatchBatch(batch) {
   if (!pool) return;
   await pool.query(
-    `INSERT INTO dispatch_batches (id, nome, origem, filtro, dialog_id, dialog_label, operador, criado_em)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+    `INSERT INTO dispatch_batches (
+       id, nome, origem, filtro, dialog_id, dialog_label, operador,
+       data_prev_inicio, data_prev_fim, total_elegiveis, total_carregado, criado_em
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
      ON CONFLICT (id) DO UPDATE SET
        nome = EXCLUDED.nome,
        dialog_id = EXCLUDED.dialog_id,
-       dialog_label = EXCLUDED.dialog_label`,
+       dialog_label = EXCLUDED.dialog_label,
+       data_prev_inicio = COALESCE(EXCLUDED.data_prev_inicio, dispatch_batches.data_prev_inicio),
+       data_prev_fim = COALESCE(EXCLUDED.data_prev_fim, dispatch_batches.data_prev_fim),
+       total_elegiveis = COALESCE(EXCLUDED.total_elegiveis, dispatch_batches.total_elegiveis),
+       total_carregado = COALESCE(EXCLUDED.total_carregado, dispatch_batches.total_carregado)`,
     [
       batch.id,
       batch.nome,
@@ -614,9 +600,51 @@ async function saveDispatchBatch(batch) {
       batch.filtro || 'todos',
       batch.dialogId || null,
       batch.dialogLabel || null,
-      batch.operador || null
+      batch.operador || null,
+      batch.dataPrevInicio || null,
+      batch.dataPrevFim || null,
+      batch.totalElegiveis || 0,
+      batch.totalCarregado || 0
     ]
   );
+}
+
+async function saveLog(entry) {
+  const status = entry.status || 'enviado';
+  const valorNum = parseValorNum(entry.valor);
+
+  if (pool) {
+    await pool.query(
+      `INSERT INTO dispatch_logs
+        (telefone, nome, nome_fantasia, id_cadastro, fatura_id, valor, valor_num, link_pagamento, dialog_id, chat_id, agente_id, tag, status, erro, operador, batch_id, batch_nome, tag_inadimplente_aplicada, data_previsao_cancelamento)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+      [
+        entry.telefone || '',
+        entry.nome || 'Cliente',
+        entry.nome_fantasia || '',
+        entry.id_cadastro || '',
+        entry.fatura_id || null,
+        entry.valor || '0,00',
+        valorNum,
+        entry.link_pagamento || null,
+        entry.dialog_id || null,
+        entry.chat_id || null,
+        entry.agente_id || null,
+        entry.tag || null,
+        status,
+        entry.erro || null,
+        entry.operador || null,
+        entry.batch_id || null,
+        entry.batch_nome || null,
+        Boolean(entry.tag_inadimplente_aplicada),
+        entry.data_previsao_cancelamento || null
+      ]
+    );
+    return;
+  }
+  const logs = readLocal();
+  logs.push({ ...entry, status, valor_num: valorNum, pago: false, recuperado: false, enviado_em: new Date().toISOString() });
+  writeLocal(logs);
 }
 
 async function markPaymentStatus(id, { pago, recuperado, dataPagamento, valorRecuperado, tagPagoAplicada }) {
@@ -872,6 +900,11 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
           'Lote ' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY')
         )) AS batch_nome,
         MAX(${TEMPLATE_NAME_SQL}) AS template_label,
+        MAX(b.data_prev_inicio) AS data_prev_inicio,
+        MAX(b.data_prev_fim) AS data_prev_fim,
+        MAX(b.total_elegiveis)::int AS total_elegiveis,
+        MIN(NULLIF(TRIM(l.data_previsao_cancelamento), '')) AS prev_canc_min,
+        MAX(NULLIF(TRIM(l.data_previsao_cancelamento), '')) AS prev_canc_max,
         COUNT(*)::int AS total_enviados,
         MIN(l.enviado_em) AS iniciado_em
       FROM dispatch_logs l

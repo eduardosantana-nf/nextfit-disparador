@@ -156,6 +156,7 @@
                   <option value="somente_leitura">Somente leitura</option>
                   <option value="bloqueado">Bloqueados</option>
                   <option value="cancelado">Cancelados mês</option>
+                  <option value="cancelamento_estimado">Cancelamento estimado</option>
                 </select>
               </div>
 
@@ -229,12 +230,12 @@
               <button type="button" class="tab" data-tab="enviado">Cobrados <span class="count" id="cnt-enviado">0</span></button>
               <button type="button" class="tab" data-tab="pago">Pagos <span class="count" id="cnt-pago">0</span></button>
               <button type="button" class="tab" data-tab="sem_fatura">Sem Fatura <span class="count" id="cnt-sem_fatura">0</span></button>
+              <button type="button" class="tab" data-tab="nao_cobrar">Não Cobrar <span class="count" id="cnt-nao_cobrar">0</span></button>
               <button type="button" class="tab" data-tab="duplicado">Duplicados <span class="count" id="cnt-duplicado">0</span></button>
               <button type="button" class="tab" data-tab="erro">Erros <span class="count" id="cnt-erro">0</span></button>
             </div>
 
             <div class="subtabs-actions">
-              <button type="button" id="btnRetryAllDuplicates" class="btn-secondary hidden">Reenviar todos (0)</button>
               <input type="text" id="tableQuickFilter" class="toolbar-input" style="min-width:210px; padding:6px 10px;" placeholder="Filtrar nesta lista..." />
               <button type="button" id="btnClear" class="btn-ghost">Limpar sessão</button>
             </div>
@@ -581,6 +582,7 @@
                 <tr>
                   <th>Cliente / Unidade</th>
                   <th>Telefone</th>
+                  <th>Prev. Cancelamento</th>
                   <th>Valor</th>
                   <th>Status Pagamento</th>
                   <th>Prazo de Conversão</th>
@@ -821,6 +823,6 @@
   <!-- Container de Notificações Toast -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>

@@ -233,7 +233,9 @@ function renderCohortTable() {
     const dataFmt = c.iniciado_em
       ? new Date(c.iniciado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
       : '';
-    const texto = `${c.cohort_nome || ''} ${c.template_label || ''} ${c.filtro || ''} ${dataFmt}`.toLowerCase();
+    const fatiaTxt = formatarFatiaPrevisao(c);
+    const totalEleg = Number(c.total_elegiveis || 0);
+    const texto = `${c.cohort_nome || ''} ${c.template_label || ''} ${c.filtro || ''} ${fatiaTxt} ${dataFmt}`.toLowerCase();
     return texto.includes(termo);
   });
 
@@ -254,12 +256,21 @@ function renderCohortTable() {
     const pctTotal = disp > 0 ? ((pagos / disp) * 100).toFixed(1) : '0.0';
     const dataFmt = c.iniciado_em ? new Date(c.iniciado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
     const isSelected = c.cohort_id === selectedCohortId;
+    const fatiaTxt = formatarFatiaPrevisao(c);
+    const totalEleg = Number(c.total_elegiveis || 0);
+    const coberturaTxt = totalEleg > 0
+      ? `${disp}/${totalEleg} atingidos (${Math.round((disp / totalEleg) * 100)}%)`
+      : '';
+    const fatiaHtml = (fatiaTxt || coberturaTxt)
+      ? `<div class="sub" style="color:#C4B5FD; margin-top:2px;">${escapeHtml([fatiaTxt, coberturaTxt].filter(Boolean).join(' • '))}</div>`
+      : '';
 
     return `
       <tr class="cohort-row ${isSelected ? 'active' : ''}" onclick="openCohortDetail('${c.cohort_id}')">
         <td>
           <strong>${escapeHtml(c.cohort_nome)}</strong>
           <div class="sub">${dataFmt}${c.filtro && c.filtro !== '—' ? ` • ${escapeHtml(c.filtro)}` : ''}</div>
+          ${fatiaHtml}
         </td>
         <td style="font-size:12px; color:#DDD6FE;">${escapeHtml(c.template_label)}</td>
         <td class="mono"><strong>${disp}</strong></td>
@@ -350,8 +361,15 @@ window.openCohortDetail = async cohortId => {
     ? 'Disparado hoje (acompanhando D0)'
     : `Acompanhamento real de D0 até D+${detail.maxElapsedDay}`;
 
+  const fatiaMeta = meta ? formatarFatiaPrevisao(meta) : '';
+  const totalElegMeta = Number(meta?.total_elegiveis || 0);
+  const coberturaMeta = totalElegMeta > 0
+    ? ` • Fatia atingida: ${meta.disparados}/${totalElegMeta} (${Math.round((meta.disparados / totalElegMeta) * 100)}%)`
+    : '';
+  const fatiaSubTxt = fatiaMeta ? ` • ${fatiaMeta}${coberturaMeta}` : coberturaMeta;
+
   $('cohortDetailSub').textContent = meta
-    ? `${diasDecorridosTxt} • ${meta.total_pagos} pagos de ${meta.disparados} disparados • Cobrado: ${(meta.valor_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} • Recuperado: ${(meta.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
+    ? `${diasDecorridosTxt}${fatiaSubTxt} • ${meta.total_pagos} pagos de ${meta.disparados} disparados • Cobrado: ${(meta.valor_cobrado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} • Recuperado: ${(meta.valor_recuperado || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
     : diasDecorridosTxt;
 
   const curve = detail.dailyCurve || [];
@@ -433,6 +451,10 @@ window.openCohortDetail = async cohortId => {
     const tempoTxt = it.recuperado
       ? (it.dia_pagamento === 0 ? 'No mesmo dia (D0)' : `D+${it.dia_pagamento} (${it.dia_pagamento}d)`)
       : '—';
+      
+    const prevFmt = it.data_previsao_cancelamento
+      ? formatarDataISOParaBR(it.data_previsao_cancelamento, true)
+      : '—';
 
     return `
       <tr>
@@ -441,6 +463,7 @@ window.openCohortDetail = async cohortId => {
           <div class="sub">ID ${escapeHtml(it.id_cadastro || '-')}${it.nome_fantasia ? ` • ${escapeHtml(it.nome_fantasia)}` : ''}</div>
         </td>
         <td class="mono">${escapeHtml(it.telefone)}</td>
+        <td class="mono" style="font-size:12px;">${escapeHtml(prevFmt)}</td>
         <td class="mono">R$ ${escapeHtml(it.valor || '0,00')}</td>
         <td>${statusBadge}</td>
         <td class="mono" style="font-size:12px;">${tempoTxt}</td>
@@ -563,6 +586,41 @@ async function handleSyncFinished(p) {
     await loadHistoryAndDashboard();
     if (currentSection === 'cohort') await loadCohortData();
   }
+}
+
+function formatarDataISOParaBR(iso, withYear = false) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [y, m, d] = iso.split('-');
+  return withYear ? `${d}/${m}/${y}` : `${d}/${m}`;
+}
+
+function formatarFatiaPrevisao(obj) {
+  if (!obj) return '';
+  const ini = obj.data_prev_inicio || obj.dataPrevInicio || '';
+  const fim = obj.data_prev_fim || obj.dataPrevFim || '';
+
+  if (ini && fim) {
+    return ini === fim
+      ? `Prev. canc.: ${formatarDataISOParaBR(ini, true)}`
+      : `Prev. canc.: ${formatarDataISOParaBR(ini)} a ${formatarDataISOParaBR(fim, true)}`;
+  }
+  if (ini) return `Prev. canc.: ≥ ${formatarDataISOParaBR(ini, true)}`;
+  if (fim) return `Prev. canc.: ≤ ${formatarDataISOParaBR(fim, true)}`;
+
+  const pMin = obj.prev_canc_min || '';
+  const pMax = obj.prev_canc_max || '';
+  if (pMin && pMax) {
+    return pMin === pMax
+      ? `Prev. canc.: ${formatarDataISOParaBR(pMin, true)}`
+      : `Prev. canc.: ${formatarDataISOParaBR(pMin)} a ${formatarDataISOParaBR(pMax, true)}`;
+  }
+  return '';
+}
+
+function formatarDataHoraSegBR(iso) {
+  if (!iso) return '—';
+  const br = getTimeParts(iso, 'America/Sao_Paulo');
+  return `${br.day}/${br.month}/${br.year} às ${br.hour}:${br.minute}:${br.second}`;
 }
 
 function startSyncPolling() {
@@ -807,15 +865,13 @@ const LEGACY_TEMPLATE_NAMES = {
   '6ac7a3f166c0640f48f3bc25': 'm16_bloqueado_29dias',
   '6b2138158f31b6589c884327': 'm27_bloqueado_hoje',
   '6b2177acff8bcf1c01982b95': 'm28_evite_cancelamento',
-  '6b228bcdfef6171a3ffea872': 'm29_bloqueado_ultima_chance',
   '6ac7a4394db4a0bd69100382': 'm17_cancelado_30dias',
   '6ac7a468f96bb337c581c17f': 'm18_cancelado_32dias',
   '6ac7a9f6f82681ddc2797c4b': 'm19_cancelado_33dias',
   '6ac7aa1ee7e13defda18d991': 'm20_cancelado_36dias',
   '6ac7aac676b244e72033e159': 'm21_cancelado_39dias',
   '6ac7aafd78b8e45dbebe1781': 'm22_cancelado_40dias',
-  '6af31f6dd861ae6b8b743bb6': 'm26_cancelado_debito_multa',
-  '6b229f9c96fe113f093bf194': 'm30_reativacao_cancelados'
+  '6af31f6dd861ae6b8b743bb6': 'm26_cancelado_debito_multa'
 };
 
 function resolveTemplateCode(dialogId) {
@@ -849,6 +905,7 @@ async function loadHistoryAndDashboard() {
         nomeFantasia: r.nome_fantasia || '',
         telefone: r.telefone,
         telefoneRaw: r.telefone,
+        dataPrevisaoISO: r.data_previsao_cancelamento || '',
         valor: r.valor || '0,00',
         status: r.status || 'enviado',
         pago: Boolean(r.pago),
@@ -940,6 +997,7 @@ function agruparClientesCobrados(items) {
       map.set(chaveClienteMes, {
         ...maisRecente,
         faturaId: maisRecente.faturaId || existente.faturaId || item.faturaId || null,
+        dataPrevisaoISO: maisRecente.dataPrevisaoISO || existente.dataPrevisaoISO || item.dataPrevisaoISO || '',
         pago: Boolean(existente.pago || item.pago),
         recuperado: Boolean(existente.recuperado || item.recuperado),
         dataPagamento: maisRecente.dataPagamento || existente.dataPagamento || item.dataPagamento || null,
@@ -1016,7 +1074,9 @@ function render() {
   const cntPago = cobradosUnicos.filter(i => i.pago).length;
   const cntDup = sessionItems.filter(i => i.status === 'duplicado').length;
   const cntErr = all.filter(i => i.status === 'erro').length;
+
   const cntSemFatura = sessionItems.filter(i => i.status === 'sem_fatura').length;
+  const cntNaoCobrar = sessionItems.filter(i => i.status === 'nao_cobrar').length;
 
   $('cnt-na_fila').textContent = cntFila;
   $('cnt-enviado').textContent = cntEnv;
@@ -1026,12 +1086,7 @@ function render() {
   $('cnt-erro').textContent = cntErr;
   if ($('navQueueBadge')) $('navQueueBadge').textContent = cntFila;
 
-  const btnRetryDup = $('btnRetryAllDuplicates');
-  if (btnRetryDup) {
-    const showDupBtn = currentSection === 'operacao' && currentTab === 'duplicado' && cntDup > 0;
-    btnRetryDup.classList.toggle('hidden', !showDupBtn);
-    btnRetryDup.textContent = `Reenviar todos (${cntDup})`;
-  }
+  if ($('cnt-nao_cobrar')) $('cnt-nao_cobrar').textContent = cntNaoCobrar;
 
   const badge = $('queueStateBadge');
   badge.className = `badge ${snapshot.status}`;
@@ -1212,13 +1267,18 @@ function renderReviewPanel() {
   const prontos = sheetItems.filter(i => i.status === 'na_fila');
   const duplicados = sheetItems.filter(i => i.status === 'duplicado').length;
   const semFatura = sheetItems.filter(i => i.status === 'sem_fatura').length;
+  const naoCobrar = sheetItems.filter(i => i.status === 'nao_cobrar').length;
   const erros = sheetItems.filter(i => i.status === 'erro').length;
+  const fatiaSheet = formatarFatiaPrevisao(pendingSheet);
 
   $('reviewSheetTitle').textContent = `${pendingSheet.fileName} • Template: ${pendingSheet.dialogLabel}`;
   $('reviewSummaryText').textContent =
-    `Filtro: ${pendingSheet.filtro} • ${prontos.length} prontos para envio` +
+    `Filtro: ${pendingSheet.filtro}` +
+    (fatiaSheet ? ` • ${fatiaSheet}` : '') +
+    ` • ${prontos.length} prontos para envio` +
     (duplicados ? ` • ${duplicados} duplicados ignorados` : '') +
     (semFatura ? ` • ${semFatura} sem fatura` : '') +
+    (naoCobrar ? ` • ${naoCobrar} com @naocobrarautomaticamente` : '') +
     (erros ? ` • ${erros} com erro` : '');
 
   const btnConfirm = $('btnReviewConfirm');
@@ -1295,7 +1355,7 @@ function renderTable(allItems) {
       ? cobradosUnicos.filter(i => i.pago)
       : allItems.filter(i => {
           if (currentTab === 'na_fila') return ['na_fila', 'processando', 'preparando'].includes(i.status);
-          if (currentTab === 'duplicado' || currentTab === 'sem_fatura') return !i.fromDb && i.status === currentTab;
+          if (currentTab === 'duplicado' || currentTab === 'sem_fatura' || currentTab === 'nao_cobrar') return !i.fromDb && i.status === currentTab;
           return i.status === currentTab;
         });
 
@@ -1401,8 +1461,29 @@ function renderTable(allItems) {
     } else if (item.status === 'sem_fatura') {
       detalhe = `<span class="sub">${escapeHtml(item.erro || 'Sem fatura em aberto no mês')}</span>`;
       acoes = admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : '';
+    } else if (item.status === 'nao_cobrar') {
+      const horaTxt = item.ultimoEnvio ? formatarDataHoraSegBR(item.ultimoEnvio) : '';
+      detalhe = `
+        <div class="pay-detail-stack">
+          <div class="pay-detail-top">
+            <span style="background:rgba(245,158,11,0.16); color:#FCD34D; border:1px solid rgba(245,158,11,0.38); padding:2px 7px; border-radius:5px; font-size:11px; font-weight:600;">Não Cobrar (ADM)</span>
+            ${horaTxt ? `<span class="pay-time-badge">🕒 ${escapeHtml(horaTxt)}</span>` : ''}
+          </div>
+          <span class="sub">${escapeHtml(item.erro || 'Tag @naocobrarautomaticamente ativa no ADM')}</span>
+        </div>`;
+      acoes = admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : '';
     } else if (item.status === 'erro') {
-      detalhe = `<span class="error-text">${escapeHtml(item.erro || 'Falha no envio')}</span>`;
+      const horaErroTxt = item.ultimoEnvio ? formatarDataHoraSegBR(item.ultimoEnvio) : '—';
+      const tplCode = item.templateCode || resolveTemplateCode(item.dialogId);
+      const tplBadge = tplCode ? `<span class="tpl-chip">${escapeHtml(tplCode)}</span>` : '';
+      detalhe = `
+        <div class="pay-detail-stack">
+          <div class="pay-detail-top">
+            <span class="pay-time-badge" title="Data e horário da tentativa com erro">🕒 ${escapeHtml(horaErroTxt)}</span>
+            ${tplBadge}
+          </div>
+          <span class="error-text">${escapeHtml(item.erro || 'Falha no envio')}</span>
+        </div>`;
       acoes = `
         <div class="actions-group">
           ${admUrl ? `<a class="btn-sm btn-retry" href="${admUrl}" target="_blank">Abrir ADM</a>` : ''}
@@ -1994,6 +2075,7 @@ $('btnExportDailyPayments').addEventListener('click', () => {
   const pushRow = arr => lines.push(arr.map(csvCell).join(';'));
 
   // 1. RESUMO EXECUTIVO & KPIs
+
   pushRow(['RELATORIO EXECUTIVO - DASHBOARD DE RETENCAO & RECUPERACAO (NEXT FIT)']);
   pushRow(['Escopo Mes', escopoTxt, 'Periodo', periodoTxt, 'Lote', loteTxt]);
   pushRow([]);
@@ -2125,6 +2207,7 @@ $('btnExportDailyPayments').addEventListener('click', () => {
     'Cliente / Proprietario',
     'Unidade (Nome Fantasia)',
     'Telefone',
+    'Previsao Cancelamento',
     'Status Pagamento',
     'Data/Hora Cobranca',
     'Data/Hora Pagamento',
@@ -2145,6 +2228,7 @@ $('btnExportDailyPayments').addEventListener('click', () => {
       c.nome || '',
       c.nomeFantasia || '',
       c.telefone || '',
+      formatarDataISOParaBR(c.dataPrevisaoISO, true) || '—',
       c.pago ? 'Pago' : 'Em aberto',
       dtCob,
       dtPag,
@@ -2180,7 +2264,8 @@ function renderDashboard(data) {
     batchSelect.innerHTML = [
       `<option value="">Todos os lotes (${data.batches.length})</option>`,
       ...data.batches.map(b => {
-        const label = `${b.batch_nome} • ${b.template_label} (${b.total_enviados})`;
+        const fatia = formatarFatiaPrevisao(b);
+        const label = `${b.batch_nome} • ${b.template_label}${fatia ? ` • ${fatia}` : ''} (${b.total_enviados})`;
         return `<option value="${escapeHtml(b.batch_id)}">${escapeHtml(label)}</option>`;
       })
     ].join('');
@@ -2308,38 +2393,6 @@ window.retryItem = async id => {
   await fetch(`/api/queue/retry/${id}`, { method: 'POST' });
 };
 
-$('btnRetryAllDuplicates')?.addEventListener('click', async () => {
-  const sessionItems = isCurrentMonthActive() ? snapshot.items : [];
-  const dupItems = sessionItems.filter(i => i.status === 'duplicado');
-  if (!dupItems.length) {
-    return showToast('Nenhum contato duplicado na sessão atual.', 'info');
-  }
-
-  const ok = await showConfirmModal({
-    title: 'Reenviar Todos os Duplicados',
-    message: `Deseja mover todos os ${dupItems.length} contatos duplicados desta sessão para a fila de disparos?`,
-    confirmText: `Reenviar Todos (${dupItems.length})`
-  });
-  if (!ok) return;
-
-  const btn = $('btnRetryAllDuplicates');
-  btn.disabled = true;
-  btn.textContent = 'Reenviando...';
-
-  try {
-    const res = await fetch('/api/queue/retry-duplicates', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Erro ao reenviar duplicados.');
-
-    showToast(`${data.reenviados} contatos duplicados movidos para a fila de disparos!`, 'success', 4500);
-  } catch (err) {
-    showToast(err.message, 'error');
-  } finally {
-    btn.disabled = false;
-    render();
-  }
-});
-
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
@@ -2405,6 +2458,7 @@ $('uploadForm').addEventListener('submit', async e => {
           filtro: $('filtroSelect').value,
           dataCancelamentoInicio: $('dataCancelamentoInicio').value || '',
           dataCancelamentoFim: $('dataCancelamentoFim').value || '',
+          mesReferencia: currentMonthFilter || '',
           agenteId: $('agenteSelect').value,
           modoDialogo: $('dialogoSelect').value,
           dialogId: $('dialogoSelect').value,
@@ -2430,6 +2484,7 @@ $('uploadForm').addEventListener('submit', async e => {
       fd.append('dataCancelamentoInicio', $('dataCancelamentoInicio').value || '');
       fd.append('dataCancelamentoFim', $('dataCancelamentoFim').value || '');
       fd.append('lote', $('loteInput').value || 0);
+      fd.append('mesReferencia', currentMonthFilter || '');
 
       const res = await fetch('/api/upload', { method: 'POST', body: fd });
       const data = await res.json();

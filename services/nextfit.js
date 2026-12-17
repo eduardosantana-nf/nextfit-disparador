@@ -419,73 +419,6 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
     method: 'GET',
     headers: {
       'Authorization': `Bearer ${token}`,
-      'Origin': 'https://adm.nextfit.com.br',
-      'Referer': 'https://adm.nextfit.com.br/'
-    }
-  });
-
-  if (res.status === 401) {
-    await refreshAccessToken();
-    return verificarPagamento(codigoCadastro, enviadoEm, faturaId);
-  }
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.Success) {
-    throw new Error(data.Message || `HTTP ${res.status} ao consultar faturas do cadastro ${codigoCadastro}`);
-  }
-
-  const faturas = data.Content || [];
-
-  // 2. Fallback para disparos antigos (sem fatura_id)
-  const diaDisparo = new Date(enviadoEm).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-
-  const faturaRecuperada = faturas.find(f => {
-    if (f.Status !== 2 || !f.DataPagamento) return false;
-    const diaPag = String(f.DataPagamento).slice(0, 10);
-    return diaPag >= diaDisparo;
-  });
-
-  if (faturaRecuperada) {
-    const dataEfetivacao = await obterDataEfetivacaoTransacao(faturaRecuperada.Id).catch(() => null);
-    return {
-      pago: true,
-      recuperado: true,
-      dataPagamento: dataEfetivacao || resolverTimestampPagamento(faturaRecuperada),
-      valorRecuperado: Number(faturaRecuperada.ValorTotal || faturaRecuperada.Valor || 0)
-    };
-  }
-
-  const temAberta = faturas.some(f => f.Status === 1);
-  if (!temAberta && faturas.some(f => f.Status === 2)) {
-    const ultimaPaga = faturas.find(f => f.Status === 2);
-    const dataEfetivacao = ultimaPaga ? await obterDataEfetivacaoTransacao(ultimaPaga.Id).catch(() => null) : null;
-    return {
-      pago: true,
-      recuperado: true,
-      dataPagamento: dataEfetivacao || (ultimaPaga ? resolverTimestampPagamento(ultimaPaga) : null),
-      valorRecuperado: Number(ultimaPaga?.ValorTotal || ultimaPaga?.Valor || 0)
-    };
-  }
-
-  return { pago: false, recuperado: false };
-}
-
-async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
-  const token = await getValidToken();
-
-  const filter = JSON.stringify([
-    { property: 'CodigoCadastro', operator: 'equal', value: String(codigoCadastro), and: false }
-  ]);
-  const sort = JSON.stringify([
-    { property: 'MesAno', direction: 'desc', format: 'DD/MM/YYYY' }
-  ]);
-
-  const urlListar = `${BASE_URL}/CadastroFatura/Listar?filter=${encodeURIComponent(filter)}&limit=12&page=1&sort=${encodeURIComponent(sort)}`;
-
-  const res = await fetch(urlListar, {
-    method: 'GET',
-    headers: {
-      'Authorization': `Bearer ${token}`,
       ...NEXTFIT_HEADERS
     }
   });
@@ -550,6 +483,104 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   return { pago: false, recuperado: false };
 }
 
+function contemTagNaoCobrar(texto) {
+  if (!texto) return false;
+  const norm = String(texto)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return norm.includes('@naocobrarautomaticamente');
+}
+
+function extrairMesAnoSP(dataRaw) {
+  if (!dataRaw) return '';
+  const dt = new Date(dataRaw);
+  if (isNaN(dt.getTime())) return '';
+  return dt.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
+}
+
+function getMesAtualSP() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
+}
+
+async function verificarTagNaoCobrar(codigoCadastro, mesReferencia = null) {
+  const token = await getValidToken();
+  const mesAlvo = mesReferencia && /^\d{4}-\d{2}$/.test(String(mesReferencia).trim())
+    ? String(mesReferencia).trim()
+    : getMesAtualSP();
+
+  const fields = JSON.stringify([
+    'Id', 'Observacao', 'CodigoCadastro', 'DataCriacao', 'Usuario.Nome',
+    'Status', 'DataAgendamento', 'Tipo', 'UsuarioCriacao.Nome',
+    'CodigoUsuarioCriacao', 'UsuarioAgendamento.Nome', 'CodigoUsuarioAgendamento',
+    'UsuarioFinalizacao.Nome', 'CodigoUsuarioFinalizacao', 'DataFinalizacao', 'Inativo'
+  ]);
+  const filter = JSON.stringify([
+    { property: 'CodigoCadastro', operator: 'equal', value: String(codigoCadastro), and: true },
+    { property: 'TiposStr', operator: 'equal', value: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], and: true },
+    { property: 'Inativo', operator: 'equal', value: false, and: true }
+  ]);
+  const includes = JSON.stringify(['UsuarioCriacao', 'UsuarioAgendamento', 'UsuarioFinalizacao']);
+  const sort = JSON.stringify([{ property: 'DataCriacao', direction: 'desc' }]);
+
+  const MAX_PAGES = 5; // Até 500 observações ativas
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const url = `${BASE_URL}/CadastroObservacao/Listar?fields=${encodeURIComponent(fields)}&filter=${encodeURIComponent(filter)}&includes=${encodeURIComponent(includes)}&limit=100&page=${page}&sort=${encodeURIComponent(sort)}`;
+
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        ...NEXTFIT_HEADERS
+      }
+    });
+
+    if (res.status === 401) {
+      await refreshAccessToken();
+      return verificarTagNaoCobrar(codigoCadastro, mesAlvo);
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.Success === false) {
+      throw new Error(data.Message || `Erro ao verificar observações ADM do cadastro ${codigoCadastro} (HTTP ${res.status})`);
+    }
+
+    const observacoes = Array.isArray(data.Content) ? data.Content : [];
+    const match = observacoes.find(
+      obs =>
+        obs.Inativo !== true &&
+        extrairMesAnoSP(obs.DataCriacao) === mesAlvo &&
+        contemTagNaoCobrar(obs.Observacao)
+    );
+
+    if (match) {
+      const trecho = String(match.Observacao || '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+      return {
+        bloqueado: true,
+        observacaoId: match.Id || null,
+        dataCriacao: match.DataCriacao || null,
+        mesRef: mesAlvo,
+        trecho
+      };
+    }
+
+    // Ordenado da mais recente para a mais antiga: para ao ultrapassar o mês alvo
+    const ultimaComData = [...observacoes].reverse().find(o => extrairMesAnoSP(o.DataCriacao));
+    if (
+      data.Last === true ||
+      observacoes.length < 100 ||
+      (ultimaComData && extrairMesAnoSP(ultimaComData.DataCriacao) < mesAlvo)
+    ) {
+      break;
+    }
+  }
+
+  return { bloqueado: false, mesRef: mesAlvo };
+}
+
 module.exports = {
   initAuth,
   ensureFreshSession,
@@ -559,5 +590,6 @@ module.exports = {
   obterLinkPagamento,
   obterValorMulta,
   verificarPagamento,
-  obterDadosCliente
+  obterDadosCliente,
+  verificarTagNaoCobrar
 };
