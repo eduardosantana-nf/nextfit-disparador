@@ -387,6 +387,71 @@
           </div>
         </div>
 
+        <!-- Seção 2.5: Custo Estimado dos Disparos (Meta + Gupshup) -->
+        <div class="view-toolbar" style="margin-bottom: 10px; margin-top: 2px;">
+          <div class="section-divider-label" style="margin-bottom: 0;">CUSTO ESTIMADO DOS DISPAROS (META + GUPSHUP)</div>
+          <button type="button" id="btnToggleCostConfig" class="btn-secondary btn-compact">Ajustar tarifas</button>
+        </div>
+
+        <div id="costConfigBanner" class="review-panel hidden" style="border-radius:12px; border:1px solid rgba(139,92,246,0.35); margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:12px;">
+            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap:10px; flex:1; min-width:300px;">
+              <div class="field" style="margin-bottom:0;">
+                <label>Utility Meta (US$)</label>
+                <input type="text" inputmode="decimal" id="costUtilityMetaUsd" class="mono" placeholder="0.0068" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label>Marketing Meta (US$)</label>
+                <input type="text" inputmode="decimal" id="costMarketingMetaUsd" class="mono" placeholder="0.0625" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label>Taxa Gupshup (US$)</label>
+                <input type="text" inputmode="decimal" id="costGupshupFeeUsd" class="mono" placeholder="0.0010" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <label>Impostos / IOF (%)</label>
+                <input type="text" inputmode="decimal" id="costTaxPct" class="mono" placeholder="0" />
+              </div>
+              <div class="field" style="margin-bottom:0;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                  <label for="costUsdBrl">Câmbio (R$/US$)</label>
+                  <label for="costAutoUsdBrl" style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; color:#C4B5FD; font-size:11px;">
+                    <input type="checkbox" id="costAutoUsdBrl" checked style="width:auto; margin:0; accent-color:#8B5CF6;" />
+                    <span>Auto</span>
+                  </label>
+                </div>
+                <input type="text" inputmode="decimal" id="costUsdBrl" class="mono" placeholder="5.50" />
+              </div>
+            </div>
+            <div class="toolbar-group">
+              <button type="button" id="btnResetCostConfig" class="btn-ghost">Padrão</button>
+              <button type="button" id="btnSaveCostConfig" class="btn-primary" style="width:auto; padding:8px 16px;">Salvar tarifas</button>
+            </div>
+          </div>
+          <div class="sub" style="margin-top:8px;">
+            Todos os disparos contam como <strong>Utility</strong>, exceto <span class="mono">m30_reativacao_cancelados</span> (<span class="mono">6b229f9c96fe113f093bf194</span>), contabilizado como <strong>Marketing</strong>. Ajuste conforme sua fatura Gupshup.
+            <span id="costConfigMeta" style="display:block; margin-top:4px; color:#C4B5FD;"></span>
+          </div>
+        </div>
+
+        <div class="kpi-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 20px;">
+          <div class="kpi-card kpi-card-accent">
+            <span>Custo Total Estimado</span>
+            <strong id="kpiCustoTotalBrl" class="mono">R$ 0,00</strong>
+            <small id="kpiCustoTotalSub" class="sub">US$ 0,00 • 0 disparos no período</small>
+          </div>
+          <div class="kpi-card">
+            <span>Utility vs. Marketing</span>
+            <strong id="kpiCustoBreakdown" class="mono">0 • 0</strong>
+            <small id="kpiCustoBreakdownSub" class="sub">Utility: R$ 0,00 • Marketing: R$ 0,00</small>
+          </div>
+          <div class="kpi-card kpi-card-success">
+            <span>ROI / Eficiência dos Disparos</span>
+            <strong id="kpiCustoRoi" class="mono text-emerald">—</strong>
+            <small id="kpiCustoRoiSub" class="sub">Custo / valor recuperado</small>
+          </div>
+        </div>
+
         <div class="charts-grid">
           <div class="chart-card">
             <h3>Evolução Diária: Disparos vs. Recuperados</h3>
@@ -824,6 +889,6 @@
   <!-- Container de Notificações Toast -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=18"></script>
+  <script src="app.js?v=22"></script>
 </body>
 </html>

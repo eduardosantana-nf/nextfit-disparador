@@ -449,11 +449,128 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
     const batchId = String(req.query.batchId || '').trim() || null;
     const month = String(req.query.month || '').trim() || null;
     const stats = await db.getDashboardStats(period, batchId, month);
+    stats.usdRate = await resolverUsdRate(stats.costConfig);
     res.json(stats);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
+
+app.get('/api/dashboard/cost-config', requireAuth, async (req, res) => {
+  try {
+    const costConfig = await db.getDispatchCostConfig();
+    const usdRate = await resolverUsdRate(costConfig);
+    res.json({ ok: true, costConfig, usdRate });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/dashboard/cost-config', requireAuth, async (req, res) => {
+  try {
+    const operador = req.operator?.email || nextfit.getAuthStatus().userEmail || 'operador';
+    const isReset = Boolean(req.body?.reset);
+    const costConfig = isReset
+      ? await db.resetDispatchCostConfig(operador)
+      : await db.saveDispatchCostConfig(req.body || {}, operador);
+    const usdRate = await resolverUsdRate(costConfig);
+
+    await db.recordAuditLog({
+      operador,
+      ip: req.operator.ip,
+      acao: isReset ? 'TARIFAS_CUSTO_RESET' : 'TARIFAS_CUSTO_ATUALIZADAS',
+      detalhes: `Utility: US$ ${costConfig.utilityMetaUsd} | Mkt: US$ ${costConfig.marketingMetaUsd} | Gupshup: US$ ${costConfig.gupshupFeeUsd} | IOF: ${costConfig.taxPct}% | Câmbio: ${costConfig.autoUsdBrl ? `Auto (${usdRate.rate.toFixed(4)})` : `Manual R$ ${costConfig.usdBrl}`}`
+    });
+
+    res.json({ ok: true, costConfig, usdRate });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+const USD_CACHE_TTL_MS = 15 * 60 * 1000;
+let usdRateCache = { rate: null, source: null, updatedAt: null, expiresAt: 0 };
+
+async function obterCotacaoUsdBrl(forceRefresh = false) {
+  if (!forceRefresh && usdRateCache.rate && Date.now() < usdRateCache.expiresAt) {
+    return {
+      rate: usdRateCache.rate,
+      source: usdRateCache.source,
+      updatedAt: usdRateCache.updatedAt,
+      isLive: true
+    };
+  }
+
+  // 1. AwesomeAPI (cotação comercial USD/BRL)
+  try {
+    const res = await fetch('https://economia.awesomeapi.com.br/json/last/USD-BRL', {
+      signal: AbortSignal.timeout(4000)
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const pair = json?.USDBRL;
+      const rate = parseFloat(pair?.ask || pair?.bid);
+      if (Number.isFinite(rate) && rate > 0) {
+        const ts = Number(pair?.timestamp) * 1000;
+        const updatedAt = Number.isFinite(ts) && ts > 0 ? new Date(ts).toISOString() : new Date().toISOString();
+        usdRateCache = { rate, source: 'AwesomeAPI', updatedAt, expiresAt: Date.now() + USD_CACHE_TTL_MS };
+        return { rate, source: 'AwesomeAPI', updatedAt, isLive: true };
+      }
+    }
+  } catch (err) {
+    console.warn('[FX] Falha na AwesomeAPI:', err.message);
+  }
+
+  // 2. Fallback: Open ER API
+  try {
+    const res = await fetch('https://open.er-api.com/v6/latest/USD', {
+      signal: AbortSignal.timeout(4000)
+    });
+    if (res.ok) {
+      const json = await res.json();
+      const rate = Number(json?.rates?.BRL);
+      if (Number.isFinite(rate) && rate > 0) {
+        const ts = Number(json?.time_last_update_unix) * 1000;
+        const updatedAt = Number.isFinite(ts) && ts > 0 ? new Date(ts).toISOString() : new Date().toISOString();
+        usdRateCache = { rate, source: 'Open ER API', updatedAt, expiresAt: Date.now() + USD_CACHE_TTL_MS };
+        return { rate, source: 'Open ER API', updatedAt, isLive: true };
+      }
+    }
+  } catch (err) {
+    console.warn('[FX] Falha na Open ER API:', err.message);
+  }
+
+  // 3. Se as duas APIs falharem, reaproveita o último câmbio válido em memória
+  if (usdRateCache.rate) {
+    return {
+      rate: usdRateCache.rate,
+      source: `${usdRateCache.source} (cache)`,
+      updatedAt: usdRateCache.updatedAt,
+      isLive: false
+    };
+  }
+
+  return null;
+}
+
+async function resolverUsdRate(costConfig) {
+  if (costConfig?.autoUsdBrl !== false) {
+    const live = await obterCotacaoUsdBrl();
+    if (live) return live;
+    return {
+      rate: Number(costConfig?.usdBrl || 5.5),
+      source: 'Fallback banco',
+      updatedAt: costConfig?.updatedAt || null,
+      isLive: false
+    };
+  }
+  return {
+    rate: Number(costConfig?.usdBrl || 5.5),
+    source: 'Manual',
+    updatedAt: costConfig?.updatedAt || null,
+    isLive: false
+  };
+}
 
 app.get('/api/dashboard/bi-metrics', requireAuth, async (req, res) => {
   try {

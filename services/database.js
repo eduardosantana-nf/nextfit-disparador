@@ -51,6 +51,42 @@ const TEMPLATE_NAME_SQL = `
   END
 `;
 
+const MARKETING_DIALOG_IDS = [
+  '6b229f9c96fe113f093bf194', // m30_reativacao_cancelados
+  'm30_reativacao_cancelados'
+];
+
+const DEFAULT_COST_CONFIG = {
+  utilityMetaUsd: 0.0068,
+  marketingMetaUsd: 0.0625,
+  gupshupFeeUsd: 0.0010,
+  taxPct: 0,
+  usdBrl: 5.50,
+  autoUsdBrl: true
+};
+
+const COST_CONFIG_KEY = 'dispatch_cost_config';
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+
+function parseCostNum(raw, fallback, allowZero = true) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return fallback;
+  const n = parseFloat(String(raw).trim().replace(',', '.'));
+  if (!Number.isFinite(n)) return fallback;
+  return allowZero ? (n >= 0 ? n : fallback) : (n > 0 ? n : fallback);
+}
+
+function normalizeCostConfig(raw = {}) {
+  const autoFlag = raw.autoUsdBrl === false || raw.autoUsdBrl === 'false' ? false : true;
+  return {
+    utilityMetaUsd: parseCostNum(raw.utilityMetaUsd, DEFAULT_COST_CONFIG.utilityMetaUsd),
+    marketingMetaUsd: parseCostNum(raw.marketingMetaUsd, DEFAULT_COST_CONFIG.marketingMetaUsd),
+    gupshupFeeUsd: parseCostNum(raw.gupshupFeeUsd, DEFAULT_COST_CONFIG.gupshupFeeUsd),
+    taxPct: parseCostNum(raw.taxPct, DEFAULT_COST_CONFIG.taxPct),
+    usdBrl: parseCostNum(raw.usdBrl, DEFAULT_COST_CONFIG.usdBrl, false),
+    autoUsdBrl: autoFlag
+  };
+}
+
 async function getCohortStats(month = null) {
   if (!pool) return { cohorts: [], summary: {} };
 
@@ -368,6 +404,13 @@ async function initDB() {
         criado_em TIMESTAMPTZ DEFAULT NOW()
       );
       CREATE INDEX IF NOT EXISTS idx_audit_logs_criado ON security_audit_logs (criado_em DESC);
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key VARCHAR(80) PRIMARY KEY,
+        value_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_by VARCHAR(120),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
     `);
     console.log('[DB] Conectado ao PostgreSQL (schema atualizado).');
   } else {
@@ -796,7 +839,70 @@ async function searchLogs(query) {
     .slice(0, 50);
 }
 
+async function getDispatchCostConfig() {
+  if (pool) {
+    const res = await pool.query(
+      `SELECT value_json, updated_by, updated_at FROM app_settings WHERE key = $1`,
+      [COST_CONFIG_KEY]
+    );
+    const row = res.rows[0];
+    if (!row) {
+      return { ...DEFAULT_COST_CONFIG, updatedBy: null, updatedAt: null };
+    }
+    return {
+      ...normalizeCostConfig(row.value_json),
+      updatedBy: row.updated_by || null,
+      updatedAt: row.updated_at || null
+    };
+  }
+  try {
+    const all = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    const entry = all[COST_CONFIG_KEY];
+    if (!entry) return { ...DEFAULT_COST_CONFIG, updatedBy: null, updatedAt: null };
+    return {
+      ...normalizeCostConfig(entry.value),
+      updatedBy: entry.updatedBy || null,
+      updatedAt: entry.updatedAt || null
+    };
+  } catch {
+    return { ...DEFAULT_COST_CONFIG, updatedBy: null, updatedAt: null };
+  }
+}
+
+async function saveDispatchCostConfig(rawConfig, operador = null) {
+  const clean = normalizeCostConfig(rawConfig);
+  const now = new Date().toISOString();
+  if (pool) {
+    const res = await pool.query(
+      `INSERT INTO app_settings (key, value_json, updated_by, updated_at)
+       VALUES ($1, $2::jsonb, $3, NOW())
+       ON CONFLICT (key) DO UPDATE SET
+         value_json = EXCLUDED.value_json,
+         updated_by = EXCLUDED.updated_by,
+         updated_at = NOW()
+       RETURNING value_json, updated_by, updated_at`,
+      [COST_CONFIG_KEY, JSON.stringify(clean), operador || null]
+    );
+    const row = res.rows[0];
+    return {
+      ...normalizeCostConfig(row.value_json),
+      updatedBy: row.updated_by || null,
+      updatedAt: row.updated_at || null
+    };
+  }
+  let all = {};
+  try { all = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch {}
+  all[COST_CONFIG_KEY] = { value: clean, updatedBy: operador || null, updatedAt: now };
+  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(all, null, 2), 'utf8');
+  return { ...clean, updatedBy: operador || null, updatedAt: now };
+}
+
+async function resetDispatchCostConfig(operador = null) {
+  return saveDispatchCostConfig(DEFAULT_COST_CONFIG, operador);
+}
+
 async function getDashboardStats(period = 'all', batchId = null, month = null) {
+  const costConfig = await getDispatchCostConfig();
   if (pool) {
     const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
     let dateFilter = 'TRUE';
@@ -1036,6 +1142,24 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       };
     });
 
+    const costRes = await pool.query(`
+      SELECT
+        COUNT(*)::int AS total_disparos,
+        COUNT(*) FILTER (
+          WHERE COALESCE(NULLIF(TRIM(l.dialog_id), ''), b.dialog_id, '') = ANY($3::text[])
+        )::int AS disparos_marketing,
+        COUNT(*) FILTER (
+          WHERE COALESCE(NULLIF(TRIM(l.dialog_id), ''), b.dialog_id, '') <> ALL($3::text[])
+        )::int AS disparos_utility
+      FROM (
+        SELECT id, dialog_id, batch_id
+        FROM dispatch_logs
+        WHERE (status = 'enviado' OR status IS NULL)
+          AND ${dateFilter} ${batchCondition} ${monthCondition}
+      ) l
+      LEFT JOIN dispatch_batches b ON b.id = l.batch_id
+    `, [...params, MARKETING_DIALOG_IDS]);
+
     return {
       kpis: kpiRes.rows[0],
       daily: dailyRes.rows,
@@ -1043,7 +1167,12 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       batches: batchesRes.rows,
       heatmapMatrix: heatmapRes.rows,
       hourlyDistribution,
-      dailyPayments: dailyPaymentsRes.rows
+      dailyPayments: dailyPaymentsRes.rows,
+      costConfig,
+      costBreakdown: {
+        ...(costRes.rows[0] || { total_disparos: 0, disparos_utility: 0, disparos_marketing: 0 }),
+        marketing_dialog_ids: MARKETING_DIALOG_IDS
+      }
     };
   }
 
@@ -1059,7 +1188,14 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
     heatmapMatrix: [],
     hourlyDistribution: [],
     dailyPayments: [],
-    totalPagosHorarios: 0
+    totalPagosHorarios: 0,
+    costConfig,
+    costBreakdown: {
+      total_disparos: 0,
+      disparos_utility: 0,
+      disparos_marketing: 0,
+      marketing_dialog_ids: MARKETING_DIALOG_IDS
+    }
   };
 }
 
@@ -1546,5 +1682,9 @@ module.exports = {
   anonymizeDataSubject,
   exportDataSubjectReport,
   runDataRetentionCleanup,
-  getPaidRecordsToRecalibrate
+  getPaidRecordsToRecalibrate,
+  DEFAULT_COST_CONFIG,
+  getDispatchCostConfig,
+  saveDispatchCostConfig,
+  resetDispatchCostConfig
 };

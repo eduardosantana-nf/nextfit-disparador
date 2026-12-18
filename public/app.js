@@ -23,6 +23,234 @@ let dailyPaymentsChartInstance = null;
 let heatmapMetricMode = 'qtd'; // 'qtd' | 'valor'
 let lastDashboardDataCache = null;
 
+const DEFAULT_COST_CONFIG = {
+  utilityMetaUsd: 0.0068,
+  marketingMetaUsd: 0.0625,
+  gupshupFeeUsd: 0.0010,
+  taxPct: 0,
+  usdBrl: 5.50,
+  autoUsdBrl: true
+};
+
+let currentCostConfig = { ...DEFAULT_COST_CONFIG, updatedBy: null, updatedAt: null };
+let currentUsdRateInfo = null;
+
+function parseDecimalInput(raw, fallback, allowZero = true) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return fallback;
+  const n = parseFloat(String(raw).trim().replace(',', '.'));
+  if (!Number.isFinite(n)) return fallback;
+  return allowZero ? (n >= 0 ? n : fallback) : (n > 0 ? n : fallback);
+}
+
+function getCostConfig() {
+  return currentCostConfig;
+}
+
+function fillCostConfigInputs() {
+  const cfg = getCostConfig();
+  const isAuto = cfg.autoUsdBrl !== false;
+
+  if ($('costUtilityMetaUsd')) $('costUtilityMetaUsd').value = Number(cfg.utilityMetaUsd).toFixed(4);
+  if ($('costMarketingMetaUsd')) $('costMarketingMetaUsd').value = Number(cfg.marketingMetaUsd).toFixed(4);
+  if ($('costGupshupFeeUsd')) $('costGupshupFeeUsd').value = Number(cfg.gupshupFeeUsd).toFixed(4);
+  if ($('costTaxPct')) $('costTaxPct').value = String(cfg.taxPct);
+  if ($('costAutoUsdBrl')) $('costAutoUsdBrl').checked = isAuto;
+  if ($('costUsdBrl')) {
+    $('costUsdBrl').disabled = isAuto;
+    const rateToShow = isAuto && Number(currentUsdRateInfo?.rate) > 0
+      ? Number(currentUsdRateInfo.rate)
+      : Number(cfg.usdBrl);
+    $('costUsdBrl').value = rateToShow.toFixed(4);
+  }
+
+  if ($('costConfigMeta')) {
+    const fxTxt = currentUsdRateInfo?.rate
+      ? `Câmbio atual: R$ ${Number(currentUsdRateInfo.rate).toFixed(4).replace('.', ',')} (${currentUsdRateInfo.source}${currentUsdRateInfo.updatedAt ? ` • ${formatarDataHoraBR(currentUsdRateInfo.updatedAt)}` : ''}). `
+      : '';
+    const updTxt = cfg.updatedAt
+      ? `Tarifas salvas por ${cfg.updatedBy || 'operador'} em ${formatarDataHoraBR(cfg.updatedAt)}.`
+      : 'Usando tarifas padrão de referência.';
+    $('costConfigMeta').textContent = `${fxTxt}${updTxt}`;
+  }
+}
+
+$('costAutoUsdBrl')?.addEventListener('change', e => {
+  if ($('costUsdBrl')) {
+    $('costUsdBrl').disabled = e.target.checked;
+  }
+});
+
+function calcularCustosDisparos(data) {
+  const cfg = getCostConfig();
+  const cb = data?.costBreakdown || {
+    total_disparos: Number(data?.kpis?.total_enviados || 0),
+    disparos_utility: Number(data?.kpis?.total_enviados || 0),
+    disparos_marketing: 0
+  };
+
+  const utilityCount = Number(cb.disparos_utility || 0);
+  const marketingCount = Number(cb.disparos_marketing || 0);
+  const totalCount = utilityCount + marketingCount;
+
+  const utilityUnitUsd = cfg.utilityMetaUsd + cfg.gupshupFeeUsd;
+  const marketingUnitUsd = cfg.marketingMetaUsd + cfg.gupshupFeeUsd;
+
+  const costUtilityUsd = utilityCount * utilityUnitUsd;
+  const costMarketingUsd = marketingCount * marketingUnitUsd;
+  const taxMult = 1 + (cfg.taxPct / 100);
+
+  const fx = data?.usdRate || currentUsdRateInfo;
+  const isAuto = cfg.autoUsdBrl !== false;
+  const effectiveUsdBrl = (isAuto && Number(fx?.rate) > 0)
+    ? Number(fx.rate)
+    : Number(cfg.usdBrl || DEFAULT_COST_CONFIG.usdBrl);
+
+  const totalUsd = (costUtilityUsd + costMarketingUsd) * taxMult;
+  const costUtilityBrl = costUtilityUsd * taxMult * effectiveUsdBrl;
+  const costMarketingBrl = costMarketingUsd * taxMult * effectiveUsdBrl;
+  const totalBrl = totalUsd * effectiveUsdBrl;
+
+  const recoveredBrl = Number(data?.kpis?.valor_total_recuperado || 0);
+  const recuperadosCount = Number(data?.kpis?.total_recuperados || 0);
+  const roiMultiple = totalBrl > 0 ? recoveredBrl / totalBrl : 0;
+  const costPctOfRecovered = recoveredBrl > 0 ? (totalBrl / recoveredBrl) * 100 : 0;
+  const cpaBrl = recuperadosCount > 0 ? totalBrl / recuperadosCount : 0;
+
+  return {
+    cfg,
+    utilityCount,
+    marketingCount,
+    totalCount,
+    utilityUnitUsd,
+    marketingUnitUsd,
+    costUtilityUsd,
+    costMarketingUsd,
+    totalUsd,
+    costUtilityBrl,
+    costMarketingBrl,
+    totalBrl,
+    recoveredBrl,
+    recuperadosCount,
+    roiMultiple,
+    costPctOfRecovered,
+    cpaBrl,
+    effectiveUsdBrl,
+    rateSource: fx?.source || (isAuto ? 'Fallback banco' : 'Manual'),
+    isLiveRate: Boolean(isAuto && fx?.isLive)
+  };
+}
+
+function renderCostCards(data) {
+  if (!$('kpiCustoTotalBrl')) return;
+  const c = calcularCustosDisparos(data);
+  const fmtBRL = v => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const fmtUSD = v => `US$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  $('kpiCustoTotalBrl').textContent = fmtBRL(c.totalBrl);
+  const rateLabel = c.isLiveRate
+    ? `tempo real • ${c.rateSource}`
+    : c.rateSource.toLowerCase();
+  $('kpiCustoTotalSub').textContent =
+    `${fmtUSD(c.totalUsd)} • ${c.totalCount} disparos • USD R$ ${c.effectiveUsdBrl.toFixed(2).replace('.', ',')} (${rateLabel})`;
+
+  $('kpiCustoBreakdown').textContent = `${c.utilityCount} Utility • ${c.marketingCount} Mkt`;
+  $('kpiCustoBreakdownSub').textContent = `Utility: ${fmtBRL(c.costUtilityBrl)} • Marketing: ${fmtBRL(c.costMarketingBrl)}`;
+
+  if (c.totalBrl > 0 && c.recoveredBrl > 0) {
+    $('kpiCustoRoi').textContent = `${c.roiMultiple.toFixed(1).replace('.', ',')}x`;
+    $('kpiCustoRoiSub').textContent = `Custo: ${c.costPctOfRecovered.toFixed(2).replace('.', ',')}% do recuperado • ${fmtBRL(c.cpaBrl)}/pago`;
+  } else if (c.totalBrl > 0) {
+    $('kpiCustoRoi').textContent = '0x';
+    $('kpiCustoRoiSub').textContent = 'Nenhum pagamento confirmado no período';
+  } else {
+    $('kpiCustoRoi').textContent = '—';
+    $('kpiCustoRoiSub').textContent = 'Sem disparos no período filtrado';
+  }
+}
+
+$('btnToggleCostConfig')?.addEventListener('click', () => {
+  const banner = $('costConfigBanner');
+  if (!banner) return;
+  const opening = banner.classList.contains('hidden');
+  banner.classList.toggle('hidden');
+  if (opening) fillCostConfigInputs();
+});
+
+$('btnSaveCostConfig')?.addEventListener('click', async () => {
+  const btn = $('btnSaveCostConfig');
+  btn.disabled = true;
+  btn.textContent = 'Salvando...';
+
+  try {
+    const isAuto = Boolean($('costAutoUsdBrl')?.checked);
+    const payload = {
+      utilityMetaUsd: parseDecimalInput($('costUtilityMetaUsd').value, currentCostConfig.utilityMetaUsd),
+      marketingMetaUsd: parseDecimalInput($('costMarketingMetaUsd').value, currentCostConfig.marketingMetaUsd),
+      gupshupFeeUsd: parseDecimalInput($('costGupshupFeeUsd').value, currentCostConfig.gupshupFeeUsd),
+      taxPct: parseDecimalInput($('costTaxPct').value, currentCostConfig.taxPct),
+      autoUsdBrl: isAuto,
+      usdBrl: isAuto
+        ? currentCostConfig.usdBrl
+        : parseDecimalInput($('costUsdBrl').value, currentCostConfig.usdBrl, false)
+    };
+
+    const res = await fetch('/api/dashboard/cost-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao salvar tarifas no banco.');
+
+    currentCostConfig = { ...DEFAULT_COST_CONFIG, ...data.costConfig };
+    currentUsdRateInfo = data.usdRate || null;
+    localStorage.removeItem('nf_dispatch_cost_config');
+    fillCostConfigInputs();
+    if (lastDashboardDataCache) {
+      lastDashboardDataCache.costConfig = currentCostConfig;
+      lastDashboardDataCache.usdRate = currentUsdRateInfo;
+      renderCostCards(lastDashboardDataCache);
+    }
+    $('costConfigBanner')?.classList.add('hidden');
+    showToast('Tarifas salvas no banco para toda a equipe!', 'success', 3500);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Salvar tarifas';
+  }
+});
+
+$('btnResetCostConfig')?.addEventListener('click', async () => {
+  const btn = $('btnResetCostConfig');
+  btn.disabled = true;
+
+  try {
+    const res = await fetch('/api/dashboard/cost-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reset: true })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao restaurar tarifas.');
+
+    currentCostConfig = { ...DEFAULT_COST_CONFIG, ...data.costConfig };
+    currentUsdRateInfo = data.usdRate || null;
+    localStorage.removeItem('nf_dispatch_cost_config');
+    fillCostConfigInputs();
+    if (lastDashboardDataCache) {
+      lastDashboardDataCache.costConfig = currentCostConfig;
+      lastDashboardDataCache.usdRate = currentUsdRateInfo;
+      renderCostCards(lastDashboardDataCache);
+    }
+    showToast('Tarifas restauradas para o padrão no banco.', 'info', 3000);
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 function getCurrentMonthSP() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
 }
@@ -2101,6 +2329,15 @@ $('btnExportDailyPayments').addEventListener('click', () => {
   pushRow(['Churn Geral (BI)', $('biKpiChurnGeral')?.textContent || '—']);
   pushRow(['Churn Transacional Inadimplencia (BI)', $('biKpiChurnInadimplencia')?.textContent || '—']);
   pushRow(['Recuperacoes Necessarias (BI)', $('biKpiRecuperacoesNec')?.textContent || '—']);
+  const custo = calcularCustosDisparos(dash);
+  pushRow(['Disparos Utility (qtd)', custo.utilityCount]);
+  pushRow(['Disparos Marketing (qtd)', custo.marketingCount]);
+  pushRow(['Custo Utility (R$)', formatBRLCsv(custo.costUtilityBrl)]);
+  pushRow(['Custo Marketing (R$)', formatBRLCsv(custo.costMarketingBrl)]);
+  pushRow(['Custo Total Estimado (US$)', custo.totalUsd.toFixed(4).replace('.', ',')]);
+  pushRow(['Custo Total Estimado (R$)', formatBRLCsv(custo.totalBrl)]);
+  pushRow(['Cambio USD/BRL Aplicado', `${custo.effectiveUsdBrl.toFixed(4).replace('.', ',')} (${custo.rateSource})`]);
+  pushRow(['ROI Estimado (Recuperado / Custo)', custo.totalBrl > 0 ? `${custo.roiMultiple.toFixed(1).replace('.', ',')}x` : '—']);
   pushRow([]);
 
   // 2. EVOLUÇÃO DIÁRIA: DISPAROS VS. RECUPERADOS (SEM ERROS)
@@ -2331,6 +2568,11 @@ function renderDashboard(data) {
 
   renderPaymentHeatmapAndHourlyChart(data);
   renderDailyPaymentsChart(data);
+  if (data?.costConfig) {
+    currentCostConfig = { ...DEFAULT_COST_CONFIG, ...data.costConfig };
+  }
+  currentUsdRateInfo = data?.usdRate || null;
+  renderCostCards(data);
 }
 
 $('dashboardBatchFilter').addEventListener('change', e => {
