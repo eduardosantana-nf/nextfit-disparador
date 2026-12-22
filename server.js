@@ -1153,6 +1153,226 @@ app.delete('/api/lgpd/optouts/:telefone', requireAuth, async (req, res) => {
   }
 });
 
+let auditDisparosJob = {
+  running: false,
+  current: 0,
+  total: 0,
+  totalChatsUnicos: 0,
+  confirmados: 0,
+  apenasHumana: 0,
+  ausentes: 0,
+  foraJanela: 0,
+  semChatId: 0,
+  erros: 0,
+  stopReason: null,
+  startedAt: null,
+  finishedAt: null,
+  results: []
+};
+
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+const fmtDataHoraAudit = ms => Number.isFinite(ms)
+  ? new Date(ms).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+  : '';
+const csvAuditCell = val => {
+  const s = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+  return s.includes(';') || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+app.get('/api/audit/disparos-retroativo', requireAuth, (req, res) => {
+  const { results, ...summary } = auditDisparosJob;
+  res.json({
+    ...summary,
+    suspeitosAmostra: results
+      .filter(r => ['ausente_no_chat', 'chat_vazio_ou_nao_encontrado', 'erro_leitura'].includes(r.auditoria))
+      .slice(0, 50)
+  });
+});
+
+app.get('/api/audit/disparos-retroativo/csv', requireAuth, (req, res) => {
+  if (!auditDisparosJob.results.length) {
+    return res.status(404).send('Nenhuma auditoria executada nesta sessão do servidor.');
+  }
+
+  const header = [
+    'ID Log', 'ID Cadastro', 'Cliente', 'Telefone', 'Chat ID',
+    'Lote', 'Template', 'Enviado Em (Painel)', 'Auditoria',
+    'Msg Encontrada Em', 'Trecho Msg Encontrada', 'Ultima Msg Saida no Chat',
+    'Link Chat', 'Obs / Erro'
+  ];
+  const lines = [header.map(csvAuditCell).join(';')];
+  for (const r of auditDisparosJob.results) {
+    lines.push([
+      r.id, r.id_cadastro, r.nome, r.telefone, r.chat_id,
+      r.batch_nome, r.template_label, r.enviado_em_br, r.auditoria,
+      r.msg_encontrada_em, r.trecho_msg, r.ultima_msg_out_chat,
+      r.chat_url, r.obs
+    ].map(csvAuditCell).join(';'));
+  }
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="auditoria-disparos-retroativa.csv"');
+  res.send('\uFEFF' + lines.join('\r\n'));
+});
+
+app.post('/api/audit/disparos-retroativo', requireAuth, async (req, res) => {
+  if (auditDisparosJob.running) {
+    return res.status(409).json({ error: 'Já existe uma auditoria em andamento.' });
+  }
+  if (!cgWeb.getAuthStatus().connected) {
+    return res.status(401).json({ error: 'Conecte o ChatGuru Web no topo do painel antes de auditar.' });
+  }
+
+  try {
+    const batchId = String(req.body?.batchId || '').trim() || null;
+    const month = String(req.body?.month || '').trim() || null;
+    const rawDate = String(req.body?.date || '').trim() || null;
+    const checkAll = Boolean(req.body?.all);
+
+    // Se nenhum filtro for enviado, audita apenas o dia de hoje (SP) por segurança
+    const date = (!batchId && !month && !rawDate && !checkAll)
+      ? new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+      : rawDate;
+
+    const maxPages = Math.min(8, Math.max(1, Number(req.body?.maxPages || 3)));
+    const windowMinutes = Math.min(120, Math.max(5, Number(req.body?.windowMinutes || 20)));
+
+    const rows = await db.getSentLogsForChatAudit({ batchId, month, date });
+    const uniqueChats = new Set(rows.map(r => r.chat_id).filter(Boolean));
+
+    auditDisparosJob = {
+      running: true,
+      current: 0,
+      total: rows.length,
+      totalChatsUnicos: uniqueChats.size,
+      confirmados: 0,
+      apenasHumana: 0,
+      ausentes: 0,
+      foraJanela: 0,
+      semChatId: 0,
+      erros: 0,
+      stopReason: null,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      results: []
+    };
+
+    res.json({
+      ok: true,
+      filtro: { batchId, month, date, maxPages, windowMinutes },
+      total: rows.length,
+      totalChatsUnicos: uniqueChats.size
+    });
+
+    (async () => {
+      const chatCache = new Map();
+      try {
+        for (const row of rows) {
+          const enviadoMs = new Date(row.enviado_em).getTime();
+          const winStart = enviadoMs - 2 * 60 * 1000;
+          const winEnd = enviadoMs + windowMinutes * 60 * 1000;
+          const base = {
+            id: row.id,
+            id_cadastro: row.id_cadastro || '',
+            nome: row.nome || '',
+            telefone: row.telefone || '',
+            chat_id: row.chat_id || '',
+            batch_nome: row.batch_nome || '',
+            template_label: row.template_label || '',
+            enviado_em_br: fmtDataHoraAudit(enviadoMs),
+            chat_url: row.chat_id ? `https://s22.chatguru.app/chats#${row.chat_id}` : '',
+            auditoria: '',
+            msg_encontrada_em: '',
+            trecho_msg: '',
+            ultima_msg_out_chat: '',
+            obs: ''
+          };
+
+          if (!row.chat_id) {
+            auditDisparosJob.semChatId++;
+            auditDisparosJob.results.push({ ...base, auditoria: 'sem_chat_id', obs: 'Log sem chat_id salvo' });
+            auditDisparosJob.current++;
+            continue;
+          }
+
+          let cached = chatCache.get(row.chat_id);
+          if (!cached) {
+            try {
+              const { messages } = await cgWeb.buscarMensagensChat(row.chat_id, maxPages);
+              const parsed = (messages || [])
+                .map(m => ({ ...m, ts: m.date ? new Date(m.date).getTime() : NaN }))
+                .filter(m => Number.isFinite(m.ts));
+              cached = { ok: true, parsed };
+            } catch (err) {
+              cached = { ok: false, error: err.message };
+              if (/ChatGuru não conectado|Sessão do ChatGuru expirou/i.test(err.message)) {
+                auditDisparosJob.stopReason = err.message;
+                auditDisparosJob.erros++;
+                auditDisparosJob.results.push({ ...base, auditoria: 'erro_leitura', obs: err.message });
+                auditDisparosJob.current++;
+                break;
+              }
+            }
+            chatCache.set(row.chat_id, cached);
+            await sleepMs(300);
+          }
+
+          if (!cached.ok) {
+            auditDisparosJob.erros++;
+            auditDisparosJob.results.push({ ...base, auditoria: 'erro_leitura', obs: cached.error });
+            auditDisparosJob.current++;
+            continue;
+          }
+
+          const { parsed } = cached;
+          const lastOut = [...parsed].reverse().find(m => m.isOut) || null;
+          base.ultima_msg_out_chat = lastOut ? fmtDataHoraAudit(lastOut.ts) : '';
+
+          const botMatch = parsed.find(m => m.isOut && !m.hasHumanAuthor && m.ts >= winStart && m.ts <= winEnd);
+          const humanMatch = !botMatch
+            ? parsed.find(m => m.isOut && m.hasHumanAuthor && m.ts >= winStart && m.ts <= winEnd)
+            : null;
+          const oldestTs = parsed.length ? parsed[0].ts : NaN;
+
+          if (botMatch) {
+            auditDisparosJob.confirmados++;
+            base.auditoria = 'confirmado_bot';
+            base.msg_encontrada_em = fmtDataHoraAudit(botMatch.ts);
+            base.trecho_msg = (botMatch.text || `[${botMatch.type}]`).slice(0, 120);
+          } else if (humanMatch) {
+            auditDisparosJob.apenasHumana++;
+            base.auditoria = 'msg_humana_na_janela';
+            base.msg_encontrada_em = fmtDataHoraAudit(humanMatch.ts);
+            base.trecho_msg = (humanMatch.text || `[${humanMatch.type}]`).slice(0, 120);
+            base.obs = 'Apenas msg com autor humano na janela (conferir)';
+          } else if (Number.isFinite(oldestTs) && oldestTs > winEnd) {
+            auditDisparosJob.foraJanela++;
+            base.auditoria = 'fora_da_janela_carregada';
+            base.obs = `Chat carregado só até ${fmtDataHoraAudit(oldestTs)}; aumente maxPages`;
+          } else if (!parsed.length) {
+            auditDisparosJob.ausentes++;
+            base.auditoria = 'chat_vazio_ou_nao_encontrado';
+            base.obs = 'Nenhuma mensagem retornada pelo ChatGuru';
+          } else {
+            auditDisparosJob.ausentes++;
+            base.auditoria = 'ausente_no_chat';
+            base.obs = 'Nenhuma msg de saída encontrada na janela do disparo';
+          }
+
+          auditDisparosJob.results.push(base);
+          auditDisparosJob.current++;
+        }
+      } finally {
+        auditDisparosJob.running = false;
+        auditDisparosJob.finishedAt = new Date().toISOString();
+      }
+    })();
+  } catch (err) {
+    auditDisparosJob.running = false;
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/events', requireAuth, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');

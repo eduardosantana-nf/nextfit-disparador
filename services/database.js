@@ -1642,6 +1642,41 @@ async function runDataRetentionCleanup(retentionDays = 180) {
   return { anonymizedLogs: count };
 }
 
+async function getSentLogsForChatAudit({ batchId = null, month = null, date = null } = {}) {
+  if (!pool) return [];
+  const validMonth = month && /^\d{4}-\d{2}$/.test(String(month).trim()) ? String(month).trim() : null;
+  const validDate = date && /^\d{4}-\d{2}-\d{2}$/.test(String(date).trim()) ? String(date).trim() : null;
+
+  const res = await pool.query(
+    `SELECT
+       l.id,
+       l.id_cadastro,
+       l.nome,
+       l.telefone,
+       l.chat_id,
+       l.batch_id,
+       COALESCE(b.nome, l.batch_nome, '') AS batch_nome,
+       ${TEMPLATE_NAME_SQL} AS template_label,
+       l.dialog_id,
+       l.enviado_em
+     FROM dispatch_logs l
+     LEFT JOIN dispatch_batches b ON b.id = l.batch_id
+     WHERE (l.status = 'enviado' OR l.status IS NULL)
+       AND (
+         $1::varchar IS NULL OR
+         COALESCE(
+           l.batch_id,
+           'legacy_' || TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') || '_' || COALESCE(l.dialog_id, 'geral')
+         ) = $1
+       )
+       AND ($2::varchar IS NULL OR TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $2)
+       AND ($3::varchar IS NULL OR TO_CHAR(l.enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') = $3)
+     ORDER BY l.enviado_em DESC`,
+    [batchId || null, validMonth, validDate]
+  );
+  return res.rows;
+}
+
 module.exports = {
   initDB,
   findLastSentByPhone,
@@ -1686,5 +1721,6 @@ module.exports = {
   DEFAULT_COST_CONFIG,
   getDispatchCostConfig,
   saveDispatchCostConfig,
-  resetDispatchCostConfig
+  resetDispatchCostConfig,
+  getSentLogsForChatAudit
 };
