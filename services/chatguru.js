@@ -112,7 +112,7 @@ async function postChatGuru(action, extras = {}) {
     dialog_id: extras.dialog_id,
     chat_number: security.maskPhone(extras.chat_number)
   });
-  
+
   const params = new URLSearchParams({
     action,
     key: CHATGURU.key,
@@ -131,7 +131,40 @@ async function postChatGuru(action, extras = {}) {
   let json = null;
   try { json = JSON.parse(text); } catch {}
 
+  console.log('[CHATGURU:RES]', action, {
+    httpStatus: res.status,
+    chat_number: security.maskPhone(extras.chat_number),
+    dialog_id: extras.dialog_id || null,
+    result: json?.result ?? null,
+    code: json?.code ?? null,
+    description: json?.description ? String(json.description).slice(0, 180) : null,
+    hasChatId: Boolean(extrairChatId(json))
+  });
+
   return { status: res.status, text, json };
+}
+
+async function enviarComRetentativa(action, extras) {
+  for (let i = 1; i <= 4; i++) {
+    const res = await postChatGuru(action, extras);
+    const bodyIndicatesError =
+      res.json && (
+        String(res.json.result || '').toLowerCase() === 'error' ||
+        res.json.success === false ||
+        String(res.json.status || '').toLowerCase() === 'error'
+      );
+
+    if ((res.status === 200 || res.status === 201) && !bodyIndicatesError) {
+      return res;
+    }
+
+    const desc = (res.json && res.json.description) ? String(res.json.description) : res.text;
+    if ((res.status === 400 || bodyIndicatesError) && desc.includes('Chat não encontrado') && i < 4) {
+      await sleep(3000 * i);
+      continue;
+    }
+    throw new Error(`${action} falhou (HTTP ${res.status}): ${desc.slice(0, 220)}`);
+  }
 }
 
 function extrairChatId(json) {
