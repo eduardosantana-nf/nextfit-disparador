@@ -131,6 +131,12 @@ async function postChatGuru(action, extras = {}) {
   let json = null;
   try { json = JSON.parse(text); } catch {}
 
+  const rawBody = String(text || '')
+    .split(CHATGURU.key).join('[REDACTED]')
+    .replace(/\b55\d{8,11}\b/g, m => security.maskPhone(m))
+    .replace(/\s+/g, ' ')
+    .slice(0, 400);
+
   console.log('[CHATGURU:RES]', action, {
     httpStatus: res.status,
     chat_number: security.maskPhone(extras.chat_number),
@@ -138,7 +144,8 @@ async function postChatGuru(action, extras = {}) {
     result: json?.result ?? null,
     code: json?.code ?? null,
     description: json?.description ? String(json.description).slice(0, 180) : null,
-    hasChatId: Boolean(extrairChatId(json))
+    hasChatId: Boolean(extrairChatId(json)),
+    rawBody
   });
 
   return { status: res.status, text, json };
@@ -147,18 +154,22 @@ async function postChatGuru(action, extras = {}) {
 async function enviarComRetentativa(action, extras) {
   for (let i = 1; i <= 4; i++) {
     const res = await postChatGuru(action, extras);
-    const bodyIndicatesError =
+    const bodyIndicatesError = Boolean(
       res.json && (
         String(res.json.result || '').toLowerCase() === 'error' ||
         res.json.success === false ||
         String(res.json.status || '').toLowerCase() === 'error'
-      );
+      )
+    );
 
     if ((res.status === 200 || res.status === 201) && !bodyIndicatesError) {
       return res;
     }
 
-    const desc = (res.json && res.json.description) ? String(res.json.description) : res.text;
+    const desc = (res.json && (res.json.description || res.json.message || res.json.error))
+      ? String(res.json.description || res.json.message || res.json.error)
+      : res.text;
+
     if ((res.status === 400 || bodyIndicatesError) && desc.includes('Chat não encontrado') && i < 4) {
       await sleep(3000 * i);
       continue;
@@ -194,21 +205,6 @@ async function garantirContatoNoGuru(numero, nome, userId) {
   throw new Error(`chat_add falhou (HTTP ${res.status}): ${res.text.slice(0, 200)}`);
 }
 
-async function enviarComRetentativa(action, extras) {
-  for (let i = 1; i <= 4; i++) {
-    const res = await postChatGuru(action, extras);
-    if (res.status === 200 || res.status === 201) {
-      return res;
-    }
-    const desc = (res.json && res.json.description) ? res.json.description : res.text;
-    if (res.status === 400 && desc.includes('Chat não encontrado') && i < 4) {
-      await sleep(3000 * i);
-      continue;
-    }
-    throw new Error(`${action} falhou (HTTP ${res.status}): ${res.text.slice(0, 220)}`);
-  }
-}
-
 async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, diasAposVencimento, dialogId, modoDialogo, userId }) {
   const contato = await garantirContatoNoGuru(numero, nome, userId);
   let chatId = contato.chatId;
@@ -227,12 +223,16 @@ async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta,
   
   chatId = chatId || extrairChatId(resFields.json);
 
+// Desativado: ChatGuru API v1 retornou HTTP 400 "ação inválida." para chat_update_user.
+  // Reativar somente após confirmar o nome correto da ação na documentação oficial do ChatGuru.
+  /*
   if (userId) {
     await postChatGuru('chat_update_user', {
       chat_number: numero,
       user_id: userId
     }).catch(() => {});
   }
+  */
 
   const dialogo = selecionarDialogo(dialogId || modoDialogo);
   const resDialog = await enviarComRetentativa('dialog_execute', {
