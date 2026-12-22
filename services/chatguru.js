@@ -166,8 +166,18 @@ async function enviarComRetentativa(action, extras) {
       return res;
     }
 
-    const desc = (res.json && (res.json.description || res.json.message || res.json.error))
-      ? String(res.json.description || res.json.message || res.json.error)
+    const desc = (res.json && (
+      res.json.dialog_execution_return ||
+      res.json.description ||
+      res.json.message ||
+      res.json.error
+    ))
+      ? String(
+          res.json.dialog_execution_return ||
+          res.json.description ||
+          res.json.message ||
+          res.json.error
+        )
       : res.text;
 
     if ((res.status === 400 || bodyIndicatesError) && desc.includes('Chat não encontrado') && i < 4) {
