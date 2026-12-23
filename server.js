@@ -86,7 +86,7 @@ app.get('/api/config', async (req, res) => {
 
   res.json({
     agentes: AGENTES,
-    dialogos: chatguru.DIALOG_CATALOG,
+    dialogos: chatguru.getDialogCatalog(),
     auth: {
       connected: true,
       userEmail: userSession.user_email
@@ -1373,6 +1373,222 @@ app.post('/api/audit/disparos-retroativo', requireAuth, async (req, res) => {
   }
 });
 
+app.get('/api/dialogs', requireAuth, async (req, res) => {
+  try {
+    const cfg = await db.getDialogCatalogConfig();
+    chatguru.setCustomDialogsConfig(cfg);
+    res.json({
+      ok: true,
+      dialogos: chatguru.getDialogCatalog(),
+      updatedBy: cfg.updatedBy,
+      updatedAt: cfg.updatedAt
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/dialogs', requireAuth, async (req, res) => {
+  try {
+    const operador = req.operator?.email || nextfit.getAuthStatus().userEmail || 'operador';
+    const rawId = String(req.body?.id || '').trim().toLowerCase();
+    if (!/^[a-f0-9]{24}$/.test(rawId)) {
+      return res.status(400).json({ error: 'ID do diálogo inválido (precisa ter 24 caracteres hexadecimais).' });
+    }
+
+    const cfg = await db.getDialogCatalogConfig();
+    const isBuiltin = chatguru.DIALOG_CATALOG.some(d => d.id === rawId);
+
+    if (isBuiltin) {
+      const nextOv = { ...(cfg.overrides[rawId] || {}) };
+      if (typeof req.body?.previewTemplate === 'string') {
+        const trimmed = req.body.previewTemplate.trim();
+        if (trimmed) nextOv.previewTemplate = trimmed.slice(0, 4000);
+        else delete nextOv.previewTemplate;
+      }
+      if (['utility', 'marketing'].includes(req.body?.tipoCusto)) {
+        nextOv.tipoCusto = req.body.tipoCusto;
+      }
+      const overrides = { ...cfg.overrides };
+      if (Object.keys(nextOv).length) overrides[rawId] = nextOv;
+      else delete overrides[rawId];
+
+      const saved = await db.saveDialogCatalogConfig({ dialogs: cfg.dialogs, overrides }, operador);
+      chatguru.setCustomDialogsConfig(saved);
+
+      await db.recordAuditLog({
+        operador,
+        ip: req.operator.ip,
+        acao: 'DIALOGO_OVERRIDE_ATUALIZADO',
+        detalhes: `Diálogo nativo ${rawId} atualizado (custo: ${nextOv.tipoCusto || 'padrão'}, texto: ${nextOv.previewTemplate ? 'salvo' : 'padrão'}).`
+      });
+
+      return res.json({ ok: true, dialogos: chatguru.getDialogCatalog() });
+    }
+
+    const entry = db.normalizeDialogEntry({ ...req.body, id: rawId });
+    const nextDialogs = cfg.dialogs.filter(d => d.id !== entry.id);
+    nextDialogs.push(entry);
+
+    const saved = await db.saveDialogCatalogConfig({ dialogs: nextDialogs, overrides: cfg.overrides }, operador);
+    chatguru.setCustomDialogsConfig(saved);
+
+    await db.recordAuditLog({
+      operador,
+      ip: req.operator.ip,
+      acao: 'DIALOGO_SALVO',
+      detalhes: `${entry.code} (${entry.id}) • ${entry.categoria} • ${entry.tipoCusto}`
+    });
+
+    res.json({ ok: true, dialog: entry, dialogos: chatguru.getDialogCatalog() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.put('/api/dialogs/:id/preview', requireAuth, async (req, res) => {
+  try {
+    const operador = req.operator?.email || nextfit.getAuthStatus().userEmail || 'operador';
+    const rawId = String(req.params.id || '').trim().toLowerCase();
+    const isReset = Boolean(req.body?.reset);
+    const previewTemplate = String(req.body?.previewTemplate || '').trim().slice(0, 4000);
+
+    const cfg = await db.getDialogCatalogConfig();
+    const isBuiltin = chatguru.DIALOG_CATALOG.some(d => d.id === rawId);
+
+    if (isBuiltin) {
+      const overrides = { ...cfg.overrides };
+      const cur = { ...(overrides[rawId] || {}) };
+      if (isReset || !previewTemplate) delete cur.previewTemplate;
+      else cur.previewTemplate = previewTemplate;
+
+      if (Object.keys(cur).length) overrides[rawId] = cur;
+      else delete overrides[rawId];
+
+      const saved = await db.saveDialogCatalogConfig({ dialogs: cfg.dialogs, overrides }, operador);
+      chatguru.setCustomDialogsConfig(saved);
+    } else {
+      const idx = cfg.dialogs.findIndex(d => d.id === rawId);
+      if (idx === -1) return res.status(404).json({ error: 'Diálogo não encontrado.' });
+      const nextDialogs = [...cfg.dialogs];
+      nextDialogs[idx] = { ...nextDialogs[idx], previewTemplate: isReset ? '' : previewTemplate };
+
+      const saved = await db.saveDialogCatalogConfig({ dialogs: nextDialogs, overrides: cfg.overrides }, operador);
+      chatguru.setCustomDialogsConfig(saved);
+    }
+
+    await db.recordAuditLog({
+      operador,
+      ip: req.operator.ip,
+      acao: isReset ? 'DIALOGO_PREVIA_RESET' : 'DIALOGO_PREVIA_ATUALIZADA',
+      detalhes: `Prévia do diálogo ${rawId} ${isReset ? 'restaurada' : 'atualizada'} no banco.`
+    });
+
+    res.json({ ok: true, dialogos: chatguru.getDialogCatalog() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/dialogs/:id', requireAuth, async (req, res) => {
+  try {
+    const operador = req.operator?.email || nextfit.getAuthStatus().userEmail || 'operador';
+    const rawId = String(req.params.id || '').trim().toLowerCase();
+    const cfg = await db.getDialogCatalogConfig();
+    const isBuiltin = chatguru.DIALOG_CATALOG.some(d => d.id === rawId);
+
+    let saved;
+    if (isBuiltin) {
+      const overrides = { ...cfg.overrides };
+      delete overrides[rawId];
+      saved = await db.saveDialogCatalogConfig({ dialogs: cfg.dialogs, overrides }, operador);
+    } else {
+      const nextDialogs = cfg.dialogs.filter(d => d.id !== rawId);
+      if (nextDialogs.length === cfg.dialogs.length) {
+        return res.status(404).json({ error: 'Diálogo não encontrado.' });
+      }
+      saved = await db.saveDialogCatalogConfig({ dialogs: nextDialogs, overrides: cfg.overrides }, operador);
+    }
+
+    chatguru.setCustomDialogsConfig(saved);
+
+    await db.recordAuditLog({
+      operador,
+      ip: req.operator.ip,
+      acao: isBuiltin ? 'DIALOGO_OVERRIDE_REMOVIDO' : 'DIALOGO_REMOVIDO',
+      detalhes: `ID ${rawId}`
+    });
+
+    res.json({ ok: true, dialogos: chatguru.getDialogCatalog() });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/dialogs/:id/fetch-preview', requireAuth, async (req, res) => {
+  try {
+    if (!cgWeb.getAuthStatus().connected) {
+      return res.status(401).json({ error: 'Conecte o ChatGuru Web no topo do painel para puxar o texto real.' });
+    }
+
+    const dialogId = String(req.params.id || '').trim().toLowerCase();
+    const recentRows = await db.getRecentSentChatsForDialog(dialogId, 3);
+    if (!recentRows.length) {
+      return res.status(404).json({
+        error: 'Ainda não há nenhum envio confirmado no banco para este diálogo. Cole o texto exato manualmente ou faça 1 disparo de teste primeiro.'
+      });
+    }
+
+    let sawTemplateWithoutText = false;
+    for (const row of recentRows) {
+      const enviadoMs = new Date(row.enviado_em).getTime();
+      const winStart = enviadoMs - 2 * 60 * 1000;
+      const winEnd = enviadoMs + 20 * 60 * 1000;
+
+      const { messages } = await cgWeb.buscarMensagensChat(row.chat_id, 2);
+      const parsed = (messages || [])
+        .map(m => ({ ...m, ts: m.date ? new Date(m.date).getTime() : NaN }))
+        .filter(m => Number.isFinite(m.ts));
+
+      const botMatch = parsed.find(m => m.isOut && !m.hasHumanAuthor && m.ts >= winStart && m.ts <= winEnd);
+      if (!botMatch) continue;
+
+      const exactText = String(botMatch.text || '').trim();
+      if (exactText && exactText.toLowerCase() !== '[template]') {
+        return res.json({
+          ok: true,
+          found: true,
+          text: exactText,
+          messageDate: botMatch.date,
+          sampleClient: row.nome || '',
+          sampleIdCadastro: row.id_cadastro || '',
+          sampleValor: row.valor || '',
+          chatId: row.chat_id
+        });
+      }
+      sawTemplateWithoutText = true;
+    }
+
+    if (sawTemplateWithoutText) {
+      return res.json({
+        ok: true,
+        found: false,
+        reason: 'template_sem_texto',
+        message: 'O ChatGuru retornou esta mensagem apenas como [template] (sem texto no histórico). Cole o texto exato direto do editor do ChatGuru.'
+      });
+    }
+
+    res.json({
+      ok: true,
+      found: false,
+      reason: 'nao_encontrado',
+      message: 'Nenhuma mensagem automática encontrada nos últimos envios desse diálogo. Cole o texto exato manualmente.'
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/events', requireAuth, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1393,5 +1609,7 @@ db.initDB().then(async () => {
   await cgWeb.initAuth();
   await db.runDataRetentionCleanup(180);
   setInterval(() => db.runDataRetentionCleanup(180), 24 * 60 * 60 * 1000).unref();
+  const savedDialogCfg = await db.getDialogCatalogConfig();
+  chatguru.setCustomDialogsConfig(savedDialogCfg);
   app.listen(PORT, () => console.log(`Servidor Next Fit Disparador rodando na porta ${PORT}`));
 });

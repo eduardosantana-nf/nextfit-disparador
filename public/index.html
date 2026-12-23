@@ -161,12 +161,16 @@
               </div>
 
               <div class="field">
-                <label>2. Template / Diálogo ChatGuru</label>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                  <label style="margin:0;">2. Template / Diálogo ChatGuru</label>
+                  <button type="button" id="btnManageDialogs" class="btn-ghost btn-outline-sm" style="padding:3px 8px; font-size:11px;">+ Diálogos</button>
+                </div>
                 <div id="dialogCatPills" class="cat-pills">
                   <button type="button" class="cat-pill active" data-cat="todos">Todos</button>
                   <button type="button" class="cat-pill" data-cat="somente_leitura">Somente Leitura</button>
                   <button type="button" class="cat-pill" data-cat="bloqueado">Bloqueado</button>
                   <button type="button" class="cat-pill" data-cat="cancelado">Cancelado</button>
+                  <button type="button" class="cat-pill" data-cat="outro">Outros</button>
                 </div>
                 <select id="dialogoSelect"></select>
               </div>
@@ -269,6 +273,7 @@
                   </div>
                 </div>
                 <div id="whatsappPreviewBubble" class="wa-bubble"></div>
+                <div id="previewSourceMeta" class="sub" style="margin-top:6px; font-size:11px;"></div>
               </div>
 
               <div class="guru-fields-box">
@@ -886,9 +891,112 @@
   </div>
 </div>
 
+<!-- Modal 5: Gerenciar Diálogos e Textos de Prévia -->
+  <div id="dialogsModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:860px; max-height:90vh; overflow-y:auto;">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size:16px;">Gerenciar Diálogos do ChatGuru</h3>
+          <div class="sub">Adicione novos IDs sem mexer no código e salve o texto exato da mensagem no banco para toda a equipe.</div>
+        </div>
+        <button type="button" id="btnCloseDialogsModal" class="close-modal">&times;</button>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1.05fr 1fr; gap:14px; margin-top:14px;">
+        <!-- Lista -->
+        <div class="coach-block" style="display:flex; flex-direction:column; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <h4 style="margin:0;">Diálogos Cadastrados (<span id="dlgCountLabel">0</span>)</h4>
+            <input type="text" id="dlgSearchInput" class="toolbar-input" style="max-width:170px; padding:5px 8px; font-size:11.5px;" placeholder="Buscar..." />
+          </div>
+          <div id="dialogsManagerList" style="max-height:430px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+
+        <!-- Formulário -->
+        <div class="coach-block">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+            <h4 id="dlgFormTitle" style="margin:0;">Novo Diálogo</h4>
+            <button type="button" id="btnDlgNewReset" class="btn-ghost" style="font-size:11px; padding:2px 6px;">Limpar</button>
+          </div>
+
+          <form id="dialogManagerForm">
+            <div class="field">
+              <label>ID do Diálogo no ChatGuru (24 caracteres)</label>
+              <input type="text" id="dlgIdInput" class="mono" required maxlength="24" placeholder="6ac799a66dfeec20f21f0d55" />
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label>Código interno</label>
+                <input type="text" id="dlgCodeInput" class="mono" required placeholder="m31_bloqueado_30dias" />
+              </div>
+              <div class="field">
+                <label>Rótulo no seletor (opcional)</label>
+                <input type="text" id="dlgLabelInput" placeholder="m31_bloqueado (Bloqueado)" />
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label>Categoria</label>
+                <select id="dlgCategoriaInput">
+                  <option value="somente_leitura">Somente Leitura</option>
+                  <option value="bloqueado">Bloqueado</option>
+                  <option value="cancelado">Cancelado</option>
+                  <option value="outro">Outro</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Tipo de custo (Meta)</label>
+                <select id="dlgTipoCustoInput">
+                  <option value="utility">Utility</option>
+                  <option value="marketing">Marketing</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Filtro sugerido ao selecionar status (opcional)</label>
+              <select id="dlgFiltroInput">
+                <option value="">Nenhum</option>
+                <option value="somente_leitura">Somente leitura</option>
+                <option value="bloqueado">Bloqueados</option>
+                <option value="cancelado">Cancelados mês</option>
+                <option value="cancelamento_estimado">Cancelamento estimado</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; flex-wrap:wrap;">
+                <label style="margin:0;">Texto exato do template / diálogo</label>
+                <button type="button" id="btnFetchDlgPreview" class="btn-secondary" style="font-size:11px; padding:4px 8px;">Puxar do último envio</button>
+              </div>
+              <div class="var-chips" style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:6px;">
+                <button type="button" class="btn-sm btn-retry dlg-var-btn" data-var="{nome}">{nome}</button>
+                <button type="button" class="btn-sm btn-retry dlg-var-btn" data-var="{valor}">{valor}</button>
+                <button type="button" class="btn-sm btn-retry dlg-var-btn" data-var="{dias_atraso}">{dias_atraso}</button>
+                <button type="button" class="btn-sm btn-retry dlg-var-btn" data-var="{multa}">{multa}</button>
+                <button type="button" class="btn-sm btn-retry dlg-var-btn" data-var="{data_cancelamento}">{data_cancelamento}</button>
+                <button type="button" class="btn-sm btn-retry dlg-var-btn" data-var="{link}">{link}</button>
+              </div>
+              <textarea id="dlgPreviewInput" rows="6" class="custom-textarea" placeholder="Cole aqui o texto exato do template do ChatGuru (ou clique em Puxar do último envio)..."></textarea>
+              <div id="dlgPreviewHint" class="sub" style="margin-top:4px; font-size:11px;">
+                Aceita variáveis acima e também os nomes exatos dos campos enviados ao ChatGuru (ex.: <span class="mono">{Valor_da_fatura_em_aberto}</span>, <span class="mono">{link_pagamento_retencao}</span>).
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+              <button type="submit" class="btn-primary" id="btnSaveDialogEntry" style="width:auto; padding:8px 18px;">Salvar Diálogo</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Container de Notificações Toast -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=22"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>

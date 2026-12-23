@@ -63,8 +63,51 @@ const DIALOG_CATALOG = [
   { id: '6b229f9c96fe113f093bf194', code: 'm30_reativacao_cancelados', label: 'm30_reativacao_cancelados (Cancelado)', categoria: 'cancelado', filtroSugerido: '', previewTemplate: PREVIEW_CANCELADO }
 ];
 
+let customDialogsState = [];
+let dialogOverridesState = {};
+
+function setCustomDialogsConfig({ dialogs = [], overrides = {} } = {}) {
+  customDialogsState = Array.isArray(dialogs) ? dialogs : [];
+  dialogOverridesState = (overrides && typeof overrides === 'object') ? overrides : {};
+}
+
+function getDialogCatalog() {
+  const builtins = DIALOG_CATALOG.map(d => {
+    const ov = dialogOverridesState[d.id] || {};
+    const hasSavedPreview = typeof ov.previewTemplate === 'string' && ov.previewTemplate.trim().length > 0;
+    return {
+      ...d,
+      isCustom: false,
+      tipoCusto: ov.tipoCusto || (d.id === '6b229f9c96fe113f093bf194' ? 'marketing' : 'utility'),
+      previewTemplate: hasSavedPreview ? ov.previewTemplate : (d.previewTemplate || ''),
+      hasDbOverride: Object.keys(ov).length > 0,
+      hasSavedPreview,
+      defaultPreviewTemplate: d.previewTemplate || ''
+    };
+  });
+
+  const custom = customDialogsState
+    .filter(d => d && d.id && !DIALOG_CATALOG.some(b => b.id === d.id))
+    .map(d => ({
+      id: d.id,
+      code: d.code || d.id,
+      label: d.label || d.code || d.id,
+      categoria: d.categoria || 'outro',
+      tipoCusto: d.tipoCusto === 'marketing' ? 'marketing' : 'utility',
+      filtroSugerido: d.filtroSugerido || '',
+      previewTemplate: d.previewTemplate || '',
+      isCustom: true,
+      hasDbOverride: false,
+      hasSavedPreview: Boolean(String(d.previewTemplate || '').trim()),
+      defaultPreviewTemplate: ''
+    }));
+
+  return [...builtins, ...custom];
+}
+
 function selecionarDialogo(dialogIdOuCodigo) {
-  const encontrado = DIALOG_CATALOG.find(
+  const catalog = getDialogCatalog();
+  const encontrado = catalog.find(
     d => d.id === dialogIdOuCodigo || d.code === dialogIdOuCodigo
   );
   if (encontrado) {
@@ -73,7 +116,7 @@ function selecionarDialogo(dialogIdOuCodigo) {
   if (dialogIdOuCodigo && /^[a-f0-9]{24}$/i.test(String(dialogIdOuCodigo).trim())) {
     return { id: String(dialogIdOuCodigo).trim(), label: String(dialogIdOuCodigo).trim() };
   }
-  return { id: DIALOG_CATALOG[0].id, label: DIALOG_CATALOG[0].code };
+  return { id: catalog[0].id, label: catalog[0].code };
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -151,8 +194,12 @@ async function postChatGuru(action, extras = {}) {
   return { status: res.status, text, json };
 }
 
+const RETRY_DELAYS_MS = [3000, 5000, 8000, 12000]; // 5 tentativas no total (~28s máx.)
+
 async function enviarComRetentativa(action, extras) {
-  for (let i = 1; i <= 4; i++) {
+  const maxTentativas = RETRY_DELAYS_MS.length + 1;
+
+  for (let i = 1; i <= maxTentativas; i++) {
     const res = await postChatGuru(action, extras);
     const bodyIndicatesError = Boolean(
       res.json && (
@@ -180,11 +227,23 @@ async function enviarComRetentativa(action, extras) {
         )
       : res.text;
 
-    if ((res.status === 400 || bodyIndicatesError) && desc.includes('Chat não encontrado') && i < 4) {
-      await sleep(3000 * i);
+    const normDesc = String(desc || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+    const isChatNotFound = normDesc.includes('chat nao encontrado');
+
+    if ((res.status === 400 || bodyIndicatesError) && isChatNotFound && i < maxTentativas) {
+      const waitMs = RETRY_DELAYS_MS[i - 1];
+      console.warn(
+        `[CHATGURU:RETRY] ${action} (${i}/${maxTentativas}) chat ainda indisponível para ${security.maskPhone(extras.chat_number)}; aguardando ${waitMs}ms...`
+      );
+      await sleep(waitMs);
       continue;
     }
-    throw new Error(`${action} falhou (HTTP ${res.status}): ${desc.slice(0, 220)}`);
+
+    throw new Error(`${action} falhou (HTTP ${res.status}): ${String(desc || '').slice(0, 220)}`);
   }
 }
 
@@ -203,16 +262,22 @@ async function garantirContatoNoGuru(numero, nome, userId) {
 
   const res = await postChatGuru('chat_add', extras);
   const chatId = extrairChatId(res.json);
+  const bodyResult = String(res.json?.result || '').toLowerCase();
+  const bodyCode = Number(res.json?.code || 0);
+  const isPending = res.json?.chat_add_status === 'pending' || bodyCode === 201 || res.status === 201;
 
-  if (res.status === 201) {
-    await sleep(4000); // Aguarda indexação de contato novo
-    return { ok: true, chatId, created: true };
-  }
-  if (res.status === 200 || res.status === 500) {
-    return { ok: true, chatId, created: false };
+  const desc = String(res.json?.description || res.json?.message || res.json?.error || res.text || '');
+  const normDesc = desc.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+  if (bodyResult === 'error' && !normDesc.includes('ja existe') && !normDesc.includes('already')) {
+    throw new Error(`chat_add falhou (HTTP ${res.status}): ${desc.slice(0, 200)}`);
   }
 
-  throw new Error(`chat_add falhou (HTTP ${res.status}): ${res.text.slice(0, 200)}`);
+  if (res.status === 200 || res.status === 201 || res.status === 500) {
+    return { ok: true, chatId, created: isPending };
+  }
+
+  throw new Error(`chat_add falhou (HTTP ${res.status}): ${desc.slice(0, 200)}`);
 }
 
 async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, diasAposVencimento, dialogId, modoDialogo, userId }) {
@@ -341,6 +406,8 @@ function alternarNonoDigito(numero) {
 module.exports = {
   DIALOG_CATALOG,
   TAG_DIALOGS,
+  setCustomDialogsConfig,
+  getDialogCatalog,
   tratarNumeroGuru,
   selecionarDialogo,
   dispararContato,

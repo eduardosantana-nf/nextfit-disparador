@@ -901,8 +901,160 @@ async function resetDispatchCostConfig(operador = null) {
   return saveDispatchCostConfig(DEFAULT_COST_CONFIG, operador);
 }
 
+const DIALOG_CATALOG_KEY = 'custom_dialog_catalog';
+const DIALOG_CAT_LABELS = {
+  somente_leitura: 'Somente Leitura',
+  bloqueado: 'Bloqueado',
+  cancelado: 'Cancelado',
+  outro: 'Outro'
+};
+
+function normalizeDialogEntry(raw = {}) {
+  const id = String(raw.id || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{24}$/.test(id)) {
+    throw new Error('O ID do diálogo no ChatGuru precisa ter 24 caracteres hexadecimais.');
+  }
+
+  const code = String(raw.code || '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .slice(0, 80);
+  if (!code) {
+    throw new Error('Informe um código identificador para o diálogo (ex.: m31_bloqueado_30dias).');
+  }
+
+  const allowedCats = ['somente_leitura', 'bloqueado', 'cancelado', 'outro'];
+  const categoria = allowedCats.includes(raw.categoria) ? raw.categoria : 'outro';
+  const tipoCusto = String(raw.tipoCusto || '').toLowerCase() === 'marketing' ? 'marketing' : 'utility';
+
+  const allowedFilters = ['', 'somente_leitura', 'bloqueado', 'cancelado', 'cancelamento_estimado'];
+  const filtroSugerido = allowedFilters.includes(raw.filtroSugerido) ? raw.filtroSugerido : '';
+
+  const label = String(raw.label || '').trim().slice(0, 120)
+    || `${code} (${DIALOG_CAT_LABELS[categoria]})`;
+
+  const previewTemplate = String(raw.previewTemplate ?? '').slice(0, 4000);
+
+  return { id, code, label, categoria, tipoCusto, filtroSugerido, previewTemplate };
+}
+
+async function getDialogCatalogConfig() {
+  const empty = { dialogs: [], overrides: {}, updatedBy: null, updatedAt: null };
+  if (pool) {
+    const res = await pool.query(
+      `SELECT value_json, updated_by, updated_at FROM app_settings WHERE key = $1`,
+      [DIALOG_CATALOG_KEY]
+    );
+    const row = res.rows[0];
+    if (!row || !row.value_json) return empty;
+    return {
+      dialogs: Array.isArray(row.value_json.dialogs) ? row.value_json.dialogs : [],
+      overrides: (row.value_json.overrides && typeof row.value_json.overrides === 'object')
+        ? row.value_json.overrides
+        : {},
+      updatedBy: row.updated_by || null,
+      updatedAt: row.updated_at || null
+    };
+  }
+  try {
+    const all = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    const entry = all[DIALOG_CATALOG_KEY];
+    if (!entry || !entry.value) return empty;
+    return {
+      dialogs: Array.isArray(entry.value.dialogs) ? entry.value.dialogs : [],
+      overrides: (entry.value.overrides && typeof entry.value.overrides === 'object')
+        ? entry.value.overrides
+        : {},
+      updatedBy: entry.updatedBy || null,
+      updatedAt: entry.updatedAt || null
+    };
+  } catch {
+    return empty;
+  }
+}
+
+async function saveDialogCatalogConfig({ dialogs = [], overrides = {} }, operador = null) {
+  const clean = {
+    dialogs: Array.isArray(dialogs) ? dialogs : [],
+    overrides: (overrides && typeof overrides === 'object') ? overrides : {}
+  };
+  const now = new Date().toISOString();
+
+  if (pool) {
+    const res = await pool.query(
+      `INSERT INTO app_settings (key, value_json, updated_by, updated_at)
+       VALUES ($1, $2::jsonb, $3, NOW())
+       ON CONFLICT (key) DO UPDATE SET
+         value_json = EXCLUDED.value_json,
+         updated_by = EXCLUDED.updated_by,
+         updated_at = NOW()
+       RETURNING value_json, updated_by, updated_at`,
+      [DIALOG_CATALOG_KEY, JSON.stringify(clean), operador || null]
+    );
+    const row = res.rows[0];
+    return {
+      dialogs: row.value_json.dialogs || [],
+      overrides: row.value_json.overrides || {},
+      updatedBy: row.updated_by || null,
+      updatedAt: row.updated_at || null
+    };
+  }
+
+  let all = {};
+  try { all = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch {}
+  all[DIALOG_CATALOG_KEY] = { value: clean, updatedBy: operador || null, updatedAt: now };
+  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(all, null, 2), 'utf8');
+  return { ...clean, updatedBy: operador || null, updatedAt: now };
+}
+
+function getEffectiveMarketingDialogIds(dialogConfig = null) {
+  const set = new Set(MARKETING_DIALOG_IDS);
+  const cfg = dialogConfig || { dialogs: [], overrides: {} };
+
+  for (const d of (cfg.dialogs || [])) {
+    if (!d?.id) continue;
+    if (d.tipoCusto === 'marketing') {
+      set.add(d.id);
+      if (d.code) set.add(d.code);
+    } else if (d.tipoCusto === 'utility') {
+      set.delete(d.id);
+      if (d.code) set.delete(d.code);
+    }
+  }
+
+  for (const [id, ov] of Object.entries(cfg.overrides || {})) {
+    if (!ov || !ov.tipoCusto) continue;
+    if (ov.tipoCusto === 'marketing') {
+      set.add(id);
+    } else if (ov.tipoCusto === 'utility') {
+      set.delete(id);
+      if (id === '6b229f9c96fe113f093bf194') set.delete('m30_reativacao_cancelados');
+    }
+  }
+
+  return Array.from(set);
+}
+
+async function getRecentSentChatsForDialog(dialogId, limit = 3) {
+  if (!pool || !dialogId) return [];
+  const res = await pool.query(
+    `SELECT chat_id, enviado_em, nome, valor, id_cadastro
+     FROM dispatch_logs
+     WHERE dialog_id = $1
+       AND (status = 'enviado' OR status IS NULL)
+       AND chat_id IS NOT NULL
+       AND chat_id <> ''
+     ORDER BY enviado_em DESC
+     LIMIT $2`,
+    [String(dialogId), limit]
+  );
+  return res.rows;
+}
+
 async function getDashboardStats(period = 'all', batchId = null, month = null) {
   const costConfig = await getDispatchCostConfig();
+  const dialogConfig = await getDialogCatalogConfig();
+  const effectiveMarketingIds = getEffectiveMarketingDialogIds(dialogConfig);
   if (pool) {
     const validMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : null;
     let dateFilter = 'TRUE';
@@ -1158,7 +1310,7 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
           AND ${dateFilter} ${batchCondition} ${monthCondition}
       ) l
       LEFT JOIN dispatch_batches b ON b.id = l.batch_id
-    `, [...params, MARKETING_DIALOG_IDS]);
+    `, [...params, effectiveMarketingIds]);
 
     return {
       kpis: kpiRes.rows[0],
@@ -1171,7 +1323,7 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       costConfig,
       costBreakdown: {
         ...(costRes.rows[0] || { total_disparos: 0, disparos_utility: 0, disparos_marketing: 0 }),
-        marketing_dialog_ids: MARKETING_DIALOG_IDS
+        marketing_dialog_ids: effectiveMarketingIds
       }
     };
   }
@@ -1194,7 +1346,7 @@ async function getDashboardStats(period = 'all', batchId = null, month = null) {
       total_disparos: 0,
       disparos_utility: 0,
       disparos_marketing: 0,
-      marketing_dialog_ids: MARKETING_DIALOG_IDS
+      marketing_dialog_ids: effectiveMarketingIds
     }
   };
 }
@@ -1722,5 +1874,10 @@ module.exports = {
   getDispatchCostConfig,
   saveDispatchCostConfig,
   resetDispatchCostConfig,
-  getSentLogsForChatAudit
+  getSentLogsForChatAudit,
+  normalizeDialogEntry,
+  getDialogCatalogConfig,
+  saveDialogCatalogConfig,
+  getEffectiveMarketingDialogIds,
+  getRecentSentChatsForDialog
 };

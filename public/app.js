@@ -958,8 +958,45 @@ $('btnSyncCohortBatch').addEventListener('click', async () => {
    CATÁLOGO DE DIÁLOGOS & INICIALIZAÇÃO
    ============================================================================ */
 
-function getCustomPreviewTemplates() {
-  try { return JSON.parse(localStorage.getItem('nf_preview_templates') || '{}'); } catch { return {}; }
+function formatarMensagemPreview(dialogId, item) {
+  const dlg = dialogCatalog.find(d => d.id === dialogId);
+  const metaEl = $('previewSourceMeta');
+
+  if (!dlg) {
+    if (metaEl) metaEl.textContent = 'Diálogo não encontrado no catálogo.';
+    return '<span class="sub">Diálogo não encontrado. Abra <strong>+ Diálogos</strong> para cadastrá-lo.</span>';
+  }
+
+  const rawTpl = String(dlg.previewTemplate || '').trim();
+  if (!rawTpl) {
+    if (metaEl) metaEl.textContent = 'Nenhum texto exato salvo no banco para este diálogo.';
+    return '<span class="sub">Sem texto salvo para este template ainda. Clique em <strong>Editar texto</strong> ou em <strong>+ Diálogos → Puxar do último envio</strong>.</span>';
+  }
+
+  if (metaEl) {
+    metaEl.textContent = dlg.hasSavedPreview
+      ? 'Origem: texto exato salvo no banco (compartilhado com a equipe).'
+      : 'Origem: texto padrão do código — clique em Editar texto ou + Diálogos para salvar o texto exato.';
+  }
+
+  const vars = {
+    nome: item?.nome || 'Nome do Proprietário',
+    valor: item?.valor || '0,00',
+    dias_atraso: item?.diasAposVencimento || '14 dias',
+    multa: item?.valorMulta || '0,00',
+    data_cancelamento: item?.dataMulta || '—',
+    link: item?.linkPagamento || '(gerando link PIX...)',
+    Valor_da_fatura_em_aberto: item?.valor || '0,00',
+    dias_apos_vencimento: item?.diasAposVencimento || '14 dias',
+    valor_multa_retencao: item?.valorMulta || '0,00',
+    data_cancelamento_automatico: item?.dataMulta || '—',
+    link_pagamento_retencao: item?.linkPagamento || '(gerando link PIX...)'
+  };
+
+  const rendered = rawTpl.replace(/\{\{?([a-zA-Z0-9_]+)\}?\}/g, (match, k) =>
+    Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : match
+  );
+  return escapeHtml(rendered).replace(/\*([^*]+)\*/g, '<strong>$1</strong>');
 }
 
 function renderDialogOptions() {
@@ -1471,24 +1508,6 @@ $('btnLgpdAddOptout').addEventListener('click', async () => {
   loadLgpdCenter();
 });
 
-function formatarMensagemPreview(dialogId, item) {
-  const customMap = getCustomPreviewTemplates();
-  const dlg = dialogCatalog.find(d => d.id === dialogId) || dialogCatalog[0];
-  const rawTpl = customMap[dialogId] || (dlg ? dlg.previewTemplate : 'Olá, *{nome}*! Fatura: *R$ {valor}* — {link}');
-
-  const vars = {
-    nome: item?.nome || 'Nome do Proprietário',
-    valor: item?.valor || '0,00',
-    dias_atraso: item?.diasAposVencimento || '14 dias',
-    multa: item?.valorMulta || '0,00',
-    data_cancelamento: item?.dataMulta || '—',
-    link: item?.linkPagamento || '(gerando link PIX...)'
-  };
-
-  const rendered = rawTpl.replace(/\{(nome|valor|dias_atraso|multa|data_cancelamento|link)\}/g, (_, k) => vars[k]);
-  return escapeHtml(rendered).replace(/\*([^*]+)\*/g, '<strong>$1</strong>');
-}
-
 function renderReviewPanel() {
   const panel = $('reviewPanel');
   const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
@@ -1562,17 +1581,251 @@ $('previewClientSelect').addEventListener('change', e => {
 $('btnEditPreviewTpl').addEventListener('click', async () => {
   const pendingSheet = (snapshot.sheets || []).find(s => ['preparando', 'aguardando_aprovacao'].includes(s.status));
   if (!pendingSheet) return;
-  const customMap = getCustomPreviewTemplates();
-  const dlg = dialogCatalog.find(d => d.id === pendingSheet.dialogId) || dialogCatalog[0];
-  const defaultTpl = dlg ? dlg.previewTemplate : '';
-  const atual = customMap[pendingSheet.dialogId] || defaultTpl;
+  const dlg = dialogCatalog.find(d => d.id === pendingSheet.dialogId);
+  const defaultTpl = dlg?.defaultPreviewTemplate || '';
+  const atual = dlg?.previewTemplate || defaultTpl;
 
   const novo = await showTemplateModal(atual, defaultTpl);
-  if (novo !== null) {
-    customMap[pendingSheet.dialogId] = novo;
-    localStorage.setItem('nf_preview_templates', JSON.stringify(customMap));
+  if (novo === null) return;
+
+  try {
+    const res = await fetch(`/api/dialogs/${encodeURIComponent(pendingSheet.dialogId)}/preview`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ previewTemplate: novo })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao salvar prévia no banco.');
+
+    dialogCatalog = data.dialogos || dialogCatalog;
+    localStorage.removeItem('nf_preview_templates');
+    renderDialogOptions();
     renderReviewPanel();
-    showToast('Texto de prévia atualizado.', 'success', 2500);
+    showToast('Texto exato salvo no banco para toda a equipe!', 'success', 3000);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+});
+
+let editingDialogIsBuiltin = false;
+
+function resetDialogForm() {
+  editingDialogIsBuiltin = false;
+  $('dlgFormTitle').textContent = 'Novo Diálogo';
+  $('dlgIdInput').value = '';
+  $('dlgIdInput').disabled = false;
+  $('dlgCodeInput').value = '';
+  $('dlgCodeInput').disabled = false;
+  $('dlgLabelInput').value = '';
+  $('dlgLabelInput').disabled = false;
+  $('dlgCategoriaInput').value = 'bloqueado';
+  $('dlgCategoriaInput').disabled = false;
+  $('dlgTipoCustoInput').value = 'utility';
+  $('dlgFiltroInput').value = '';
+  $('dlgFiltroInput').disabled = false;
+  $('dlgPreviewInput').value = '';
+  $('dlgPreviewHint').innerHTML =
+    'Aceita variáveis acima e também os nomes exatos dos campos enviados ao ChatGuru (ex.: <span class="mono">{Valor_da_fatura_em_aberto}</span>, <span class="mono">{link_pagamento_retencao}</span>).';
+  $('btnSaveDialogEntry').textContent = 'Salvar Diálogo';
+}
+
+function renderDialogsManagerList() {
+  const termo = ($('dlgSearchInput')?.value || '').trim().toLowerCase();
+  const filtrados = dialogCatalog.filter(d => {
+    if (!termo) return true;
+    return `${d.code || ''} ${d.label || ''} ${d.id || ''} ${d.categoria || ''}`.toLowerCase().includes(termo);
+  });
+
+  if ($('dlgCountLabel')) $('dlgCountLabel').textContent = filtrados.length;
+  const listEl = $('dialogsManagerList');
+  if (!listEl) return;
+
+  if (!filtrados.length) {
+    listEl.innerHTML = '<div class="sub">Nenhum diálogo encontrado.</div>';
+    return;
+  }
+
+  listEl.innerHTML = filtrados.map(d => {
+    const custoBadge = d.tipoCusto === 'marketing'
+      ? '<span style="background:rgba(245,158,11,0.16); color:#FCD34D; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:600;">Marketing</span>'
+      : '<span style="background:rgba(124,58,237,0.18); color:#DDD6FE; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:600;">Utility</span>';
+    const origemBadge = d.isCustom
+      ? '<span style="background:rgba(16,185,129,0.16); color:#6EE7B7; padding:1px 6px; border-radius:4px; font-size:10px;">Personalizado</span>'
+      : '<span class="sub" style="font-size:10px;">Nativo</span>';
+    const textoBadge = d.hasSavedPreview
+      ? '<span style="color:#34D399; font-size:10px;">Texto salvo ✓</span>'
+      : '<span class="sub" style="font-size:10px;">Texto padrão</span>';
+
+    const showRemove = d.isCustom || d.hasDbOverride;
+    const removeLabel = d.isCustom ? 'Remover' : 'Resetar';
+
+    return `
+      <div style="background:#09090B; border:1px solid var(--border); border-radius:8px; padding:8px 10px; display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+        <div style="min-width:0;">
+          <div style="font-size:12px; font-weight:600; word-break:break-word;">${escapeHtml(d.code || d.label)}</div>
+          <div class="mono sub" style="font-size:10.5px;">${escapeHtml(d.id)}</div>
+          <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center; margin-top:4px;">
+            ${custoBadge} ${origemBadge} ${textoBadge}
+          </div>
+        </div>
+        <div style="display:flex; gap:4px; flex-shrink:0;">
+          <button type="button" class="btn-sm btn-retry" onclick="editDialogEntry('${escapeHtml(d.id)}')">Editar</button>
+          ${showRemove ? `<button type="button" class="btn-sm btn-danger" onclick="deleteDialogEntry('${escapeHtml(d.id)}', ${Boolean(d.isCustom)})">${removeLabel}</button>` : ''}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+window.editDialogEntry = id => {
+  const d = dialogCatalog.find(x => x.id === id);
+  if (!d) return;
+  editingDialogIsBuiltin = !d.isCustom;
+
+  $('dlgFormTitle').textContent = d.isCustom ? `Editar: ${d.code}` : `Editar texto/custo: ${d.code}`;
+  $('dlgIdInput').value = d.id;
+  $('dlgIdInput').disabled = true;
+  $('dlgCodeInput').value = d.code || '';
+  $('dlgCodeInput').disabled = editingDialogIsBuiltin;
+  $('dlgLabelInput').value = d.label || '';
+  $('dlgLabelInput').disabled = editingDialogIsBuiltin;
+  $('dlgCategoriaInput').value = d.categoria || 'outro';
+  $('dlgCategoriaInput').disabled = editingDialogIsBuiltin;
+  $('dlgTipoCustoInput').value = d.tipoCusto || 'utility';
+  $('dlgFiltroInput').value = d.filtroSugerido || '';
+  $('dlgFiltroInput').disabled = editingDialogIsBuiltin;
+  $('dlgPreviewInput').value = d.previewTemplate || '';
+  $('btnSaveDialogEntry').textContent = 'Salvar Alterações';
+};
+
+window.deleteDialogEntry = async (id, isCustom) => {
+  const ok = await showConfirmModal({
+    title: isCustom ? 'Remover Diálogo' : 'Restaurar Diálogo Nativo',
+    message: isCustom
+      ? `Deseja remover o diálogo "${id}" da lista? (Os logs históricos já enviados no banco permanecem intactos.)`
+      : `Deseja remover o texto/custo personalizado do diálogo "${id}" e voltar ao padrão do código?`,
+    confirmText: isCustom ? 'Remover' : 'Restaurar',
+    danger: isCustom
+  });
+  if (!ok) return;
+
+  try {
+    const res = await fetch(`/api/dialogs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao remover diálogo.');
+
+    dialogCatalog = data.dialogos || [];
+    renderDialogOptions();
+    renderDialogsManagerList();
+    renderReviewPanel();
+    loadHistoryAndDashboard();
+    resetDialogForm();
+    showToast(isCustom ? 'Diálogo removido.' : 'Diálogo restaurado para o padrão.', 'info', 3000);
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+async function openDialogsModal() {
+  resetDialogForm();
+  $('dialogsModal').classList.remove('hidden');
+  renderDialogsManagerList();
+  try {
+    const res = await fetch('/api/dialogs');
+    if (res.ok) {
+      const data = await res.json();
+      dialogCatalog = data.dialogos || dialogCatalog;
+      renderDialogOptions();
+      renderDialogsManagerList();
+    }
+  } catch {}
+}
+
+$('btnManageDialogs')?.addEventListener('click', openDialogsModal);
+$('btnCloseDialogsModal')?.addEventListener('click', () => $('dialogsModal').classList.add('hidden'));
+$('btnDlgNewReset')?.addEventListener('click', resetDialogForm);
+$('dlgSearchInput')?.addEventListener('input', renderDialogsManagerList);
+
+document.querySelectorAll('.dlg-var-btn').forEach(b => {
+  b.addEventListener('click', () => {
+    const ta = $('dlgPreviewInput');
+    const token = b.dataset.var || '';
+    const start = ta.selectionStart || ta.value.length;
+    const end = ta.selectionEnd || ta.value.length;
+    ta.value = ta.value.slice(0, start) + token + ta.value.slice(end);
+    ta.focus();
+    ta.setSelectionRange(start + token.length, start + token.length);
+  });
+});
+
+$('btnFetchDlgPreview')?.addEventListener('click', async () => {
+  const id = $('dlgIdInput').value.trim().toLowerCase();
+  if (!/^[a-f0-9]{24}$/.test(id)) {
+    return showToast('Informe um ID de diálogo válido (24 caracteres) antes de puxar.', 'warning');
+  }
+
+  const btn = $('btnFetchDlgPreview');
+  btn.disabled = true;
+  btn.textContent = 'Buscando...';
+  try {
+    const res = await fetch(`/api/dialogs/${encodeURIComponent(id)}/fetch-preview`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao buscar texto no ChatGuru.');
+
+    if (data.found && data.text) {
+      $('dlgPreviewInput').value = data.text;
+      $('dlgPreviewHint').innerHTML =
+        `Puxado do último envio real (<strong>${escapeHtml(data.sampleClient || 'cliente')}</strong>, valor R$ ${escapeHtml(data.sampleValor || '—')}). ` +
+        `Troque os dados específicos desse cliente pelas variáveis (ex.: <span class="mono">{nome}</span>, <span class="mono">{valor}</span>, <span class="mono">{link}</span>) antes de salvar.`;
+      showToast('Texto real puxado do ChatGuru! Revise as variáveis e salve.', 'success', 4500);
+    } else {
+      showToast(data.message || 'Não foi possível obter o texto automaticamente.', 'warning', 5500);
+    }
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Puxar do último envio';
+  }
+});
+
+$('dialogManagerForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('btnSaveDialogEntry');
+  btn.disabled = true;
+  btn.textContent = 'Salvando...';
+
+  try {
+    const payload = {
+      id: $('dlgIdInput').value.trim().toLowerCase(),
+      code: $('dlgCodeInput').value.trim(),
+      label: $('dlgLabelInput').value.trim(),
+      categoria: $('dlgCategoriaInput').value,
+      tipoCusto: $('dlgTipoCustoInput').value,
+      filtroSugerido: $('dlgFiltroInput').value,
+      previewTemplate: $('dlgPreviewInput').value
+    };
+
+    const res = await fetch('/api/dialogs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao salvar diálogo.');
+
+    dialogCatalog = data.dialogos || [];
+    renderDialogOptions();
+    if (data.dialog?.id) $('dialogoSelect').value = data.dialog.id;
+    renderDialogsManagerList();
+    renderReviewPanel();
+    loadHistoryAndDashboard();
+    showToast('Diálogo salvo no banco para toda a equipe!', 'success', 3500);
+    if (!editingDialogIsBuiltin) resetDialogForm();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = editingDialogIsBuiltin ? 'Salvar Alterações' : 'Salvar Diálogo';
   }
 });
 
@@ -3566,7 +3819,7 @@ $('btnRunAudit').addEventListener('click', async () => {
 // Fecha modais ao pressionar ESC ou clicar fora do cartão
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    ['confirmModal', 'editTemplateModal', 'cgLoginModal', 'addAgentModal', 'lgpdModal'].forEach(id => {
+    ['confirmModal', 'editTemplateModal', 'cgLoginModal', 'addAgentModal', 'lgpdModal', 'dialogsModal'].forEach(id => {
       const el = $(id);
       if (el && !el.classList.contains('hidden')) {
         el.querySelector('.close-modal')?.click();
