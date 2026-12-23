@@ -823,7 +823,7 @@ async function getRecentHistory(limit = 10000, month = null) {
       const res = await pool.query(
         `SELECT * FROM dispatch_logs
          WHERE TO_CHAR(enviado_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM') = $1
-           AND (status IN ('enviado', 'erro') OR status IS NULL)
+           AND (status = 'enviado' OR status IS NULL)
          ORDER BY enviado_em DESC LIMIT $2`,
         [validMonth, limit]
       );
@@ -831,14 +831,14 @@ async function getRecentHistory(limit = 10000, month = null) {
     }
     const res = await pool.query(
       `SELECT * FROM dispatch_logs
-       WHERE (status IN ('enviado', 'erro') OR status IS NULL)
+       WHERE (status = 'enviado' OR status IS NULL)
        ORDER BY enviado_em DESC LIMIT $1`,
       [limit]
     );
     return res.rows;
   }
   return readLocal()
-    .filter(l => (!validMonth || String(l.enviado_em || '').startsWith(validMonth)) && (!l.status || ['enviado', 'erro'].includes(l.status)))
+    .filter(l => (!validMonth || String(l.enviado_em || '').startsWith(validMonth)) && (!l.status || l.status === 'enviado'))
     .sort((a, b) => new Date(b.enviado_em) - new Date(a.enviado_em))
     .slice(0, limit);
 }

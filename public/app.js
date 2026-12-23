@@ -1344,7 +1344,7 @@ function render() {
   const cntEnv = cobradosUnicos.length;
   const cntPago = cobradosUnicos.filter(i => i.pago).length;
   const cntDup = sessionItems.filter(i => i.status === 'duplicado').length;
-  const cntErr = all.filter(i => i.status === 'erro').length;
+  const cntErr = sessionItems.filter(i => i.status === 'erro').length;
 
   const cntSemFatura = sessionItems.filter(i => i.status === 'sem_fatura').length;
   const cntNaoCobrar = sessionItems.filter(i => i.status === 'nao_cobrar').length;
@@ -1862,7 +1862,7 @@ function renderTable(allItems) {
       ? cobradosUnicos.filter(i => i.pago)
       : allItems.filter(i => {
           if (currentTab === 'na_fila') return ['na_fila', 'processando', 'preparando'].includes(i.status);
-          if (currentTab === 'duplicado' || currentTab === 'sem_fatura' || currentTab === 'nao_cobrar') return !i.fromDb && i.status === currentTab;
+          if (currentTab === 'duplicado' || currentTab === 'sem_fatura' || currentTab === 'nao_cobrar' || currentTab === 'erro') return !i.fromDb && i.status === currentTab;
           return i.status === currentTab;
         });
 
@@ -2805,8 +2805,7 @@ function renderDashboard(data) {
       labels: (data.daily || []).map(d => d.dia),
       datasets: [
         { label: 'Enviados', data: (data.daily || []).map(d => d.enviados), backgroundColor: '#7C3AED', borderRadius: 4 },
-        { label: 'Pagos (Recuperados)', data: (data.daily || []).map(d => d.recuperados), backgroundColor: '#10B981', borderRadius: 4 },
-        { label: 'Erros', data: (data.daily || []).map(d => d.erros), backgroundColor: '#EF4444', borderRadius: 4 }
+        { label: 'Pagos (Recuperados)', data: (data.daily || []).map(d => d.recuperados), backgroundColor: '#10B981', borderRadius: 4 }
       ]
     },
     options: {
@@ -2822,10 +2821,10 @@ function renderDashboard(data) {
   statusChartInstance = new Chart($('statusChart'), {
     type: 'doughnut',
     data: {
-      labels: ['Recuperados (Pagos)', 'Cobrados (Em aberto)', 'Erros'],
+      labels: ['Recuperados (Pagos)', 'Cobrados (Em aberto)'],
       datasets: [{
-        data: [recuperados, Math.max(0, cobrados - recuperados), k.total_erros || 0],
-        backgroundColor: ['#10B981', '#7C3AED', '#EF4444'],
+        data: [recuperados, Math.max(0, cobrados - recuperados)],
+        backgroundColor: ['#10B981', '#7C3AED'],
         borderWidth: 0
       }]
     },
