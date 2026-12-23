@@ -128,15 +128,36 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000);
 
+function normalizarDataISO(valor) {
+  if (!valor) return '';
+  const str = String(valor).trim();
+  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+  }
+  const br = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (br) {
+    return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
+  }
+  return '';
+}
+
+function formatarDataBR(valor) {
+  const iso = normalizarDataISO(valor);
+  if (!iso) return '';
+  const [ano, mes, dia] = iso.split('-');
+  return `${dia}/${mes}/${ano}`;
+}
+
 function normalizarMesAno(valor) {
   if (!valor) return '';
   const str = String(valor).trim();
-  const iso = str.match(/^(\d{4})-(\d{2})/);
-  if (iso) return `${iso[1]}-${iso[2]}`;
-  const dmy = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
-  if (dmy) return `${dmy[3]}-${dmy[2]}`;
-  const my = str.match(/^(\d{2})\/(\d{4})/);
-  if (my) return `${my[2]}-${my[1]}`;
+  const iso = str.match(/^(\d{4})-(\d{1,2})/);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}`;
+  const dmy = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}`;
+  const my = str.match(/^(\d{1,2})\/(\d{4})/);
+  if (my) return `${my[2]}-${my[1].padStart(2, '0')}`;
   return str.slice(0, 7);
 }
 
@@ -226,9 +247,8 @@ function calcularDiasAposVencimento(dataVencimento) {
   return diffDias === 1 ? '1 dia' : `${diffDias} dias`;
 }
 
-async function buscarFaturaAberta(codigoCadastro) {
+async function listarFaturasCadastro(codigoCadastro, maxPages = 5, retried = false) {
   const token = await getValidToken();
-
   const filter = JSON.stringify([
     { property: 'CodigoCadastro', operator: 'equal', value: String(codigoCadastro), and: false }
   ]);
@@ -236,49 +256,88 @@ async function buscarFaturaAberta(codigoCadastro) {
     { property: 'MesAno', direction: 'desc', format: 'DD/MM/YYYY' }
   ]);
 
-  const urlListar = `${BASE_URL}/CadastroFatura/Listar?filter=${encodeURIComponent(filter)}&limit=12&page=1&sort=${encodeURIComponent(sort)}`;
+  const todas = [];
+  const idsVistos = new Set();
 
-  const resListar = await fetch(urlListar, {
-    method: 'GET',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      ...NEXTFIT_HEADERS
-    }
-  });
+  for (let page = 1; page <= maxPages; page++) {
+    const urlListar = `${BASE_URL}/CadastroFatura/Listar?filter=${encodeURIComponent(filter)}&limit=100&page=${page}&sort=${encodeURIComponent(sort)}`;
 
-  if (resListar.status === 401) {
-    await refreshAccessToken();
-    return buscarFaturaAberta(codigoCadastro);
-  }
-
-  const dataListar = await resListar.json().catch(() => ({}));
-  if (!resListar.ok || !dataListar.Success) {
-    throw new Error(dataListar.Message || `Erro ao listar faturas (HTTP ${resListar.status})`);
-  }
-
-  const faturas = dataListar.Content || [];
-  const mesAtual = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
-
-  const faturasElegiveis = faturas
-    .filter(f => {
-      if (f.Status !== 1) return false;
-      const mesFatura = normalizarMesAno(f.MesAno);
-      return !mesFatura || mesFatura <= mesAtual;
-    })
-    .sort((a, b) => {
-      const mesA = normalizarMesAno(a.MesAno);
-      const mesB = normalizarMesAno(b.MesAno);
-      if (mesA !== mesB) return mesA.localeCompare(mesB);
-      return String(a.DataVencimento || '').localeCompare(String(b.DataVencimento || ''));
+    const resListar = await fetch(urlListar, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        ...NEXTFIT_HEADERS
+      }
     });
 
-  return faturasElegiveis[0] || null;
+    if (resListar.status === 401 && !retried) {
+      await refreshAccessToken();
+      return listarFaturasCadastro(codigoCadastro, maxPages, true);
+    }
+
+    const dataListar = await resListar.json().catch(() => ({}));
+    if (!resListar.ok || !dataListar.Success) {
+      throw new Error(dataListar.Message || `Erro ao listar faturas (HTTP ${resListar.status})`);
+    }
+
+    const lote = Array.isArray(dataListar.Content) ? dataListar.Content : [];
+    for (const f of lote) {
+      const key = f?.Id !== undefined && f?.Id !== null ? String(f.Id) : null;
+      if (key && idsVistos.has(key)) continue;
+      if (key) idsVistos.add(key);
+      todas.push(f);
+    }
+
+    if (dataListar.Last === true || lote.length < 100) {
+      break;
+    }
+  }
+
+  return todas;
 }
 
-async function obterValorFaturaAberta(codigoCadastro) {
-  const faturaAberta = await buscarFaturaAberta(codigoCadastro);
-  if (!faturaAberta) return null;
-  return faturaAberta.ValorTotal ?? faturaAberta.Valor ?? null;
+async function buscarFaturaAberta(codigoCadastro) {
+  const faturas = await listarFaturasCadastro(codigoCadastro);
+  const hojeISO = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const mesAtual = hojeISO.slice(0, 7);
+
+  const faturasElegiveis = faturas
+    .filter(f => Number(f.Status) === 1)
+    .map(f => {
+      const vencISO = normalizarDataISO(f.DataVencimento);
+      const mesFatura = normalizarMesAno(f.MesAno) || (vencISO ? vencISO.slice(0, 7) : '');
+      const vencida = Boolean(vencISO && vencISO <= hojeISO);
+      return { f, vencISO, mesFatura, vencida };
+    })
+    .filter(({ vencida, mesFatura }) => vencida || !mesFatura || mesFatura <= mesAtual)
+    .sort((a, b) => {
+      // 1. Vencidas (<= hoje) sempre têm prioridade sobre faturas a vencer
+      if (a.vencida !== b.vencida) return a.vencida ? -1 : 1;
+      // 2. Data de vencimento mais antiga (ISO YYYY-MM-DD)
+      const va = a.vencISO || '9999-99-99';
+      const vb = b.vencISO || '9999-99-99';
+      if (va !== vb) return va.localeCompare(vb);
+      // 3. Competência (MesAno) mais antiga
+      const ma = a.mesFatura || '9999-99';
+      const mb = b.mesFatura || '9999-99';
+      if (ma !== mb) return ma.localeCompare(mb);
+      // 4. Menor ID como desempate final
+      return (Number(a.f.Id) || 0) - (Number(b.f.Id) || 0);
+    });
+
+  const escolhida = faturasElegiveis[0]?.f || null;
+  if (escolhida && faturasElegiveis.length > 1) {
+    console.log('[NEXTFIT:FATURA]', {
+      codigoCadastro: String(codigoCadastro),
+      abertasElegiveis: faturasElegiveis.length,
+      escolhidaId: escolhida.Id,
+      vencimento: formatarDataBR(escolhida.DataVencimento),
+      valor: escolhida.ValorTotal ?? escolhida.Valor ?? null,
+      outrasVenc: faturasElegiveis.slice(1, 4).map(x => formatarDataBR(x.f.DataVencimento) || x.mesFatura)
+    });
+  }
+
+  return escolhida;
 }
 
 async function obterLinkPagamento(codigoCadastro) {
@@ -311,10 +370,19 @@ async function obterLinkPagamento(codigoCadastro) {
   return {
     link: `https://publico.nextfit.com.br/fatura/pix/${guid}/false`,
     faturaId: faturaAberta.Id,
-    valorApi: faturaAberta.ValorTotal,
+    valorApi: faturaAberta.ValorTotal ?? faturaAberta.Valor ?? null,
+    dataVencimento: formatarDataBR(faturaAberta.DataVencimento),
+    dataVencimentoISO: normalizarDataISO(faturaAberta.DataVencimento),
     diasAposVencimento: calcularDiasAposVencimento(faturaAberta.DataVencimento)
   };
 }
+
+async function obterValorFaturaAberta(codigoCadastro) {
+  const faturaAberta = await buscarFaturaAberta(codigoCadastro);
+  if (!faturaAberta) return null;
+  return faturaAberta.ValorTotal ?? faturaAberta.Valor ?? null;
+}
+
 
 async function obterValorMulta(codigoCadastro) {
   const token = await getValidToken();
@@ -414,6 +482,7 @@ async function obterDataEfetivacaoTransacao(codigoFatura) {
 }
 
 async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
+  const faturas = await listarFaturasCadastro(codigoCadastro);
   const token = await getValidToken();
 
   const filter = JSON.stringify([
@@ -442,8 +511,6 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
   if (!res.ok || !data.Success) {
     throw new Error(data.Message || `HTTP ${res.status} ao consultar faturas do cadastro ${codigoCadastro}`);
   }
-
-  const faturas = data.Content || [];
 
   // 1. Verificação pelo ID da fatura cobrada (se já estiver paga)
   if (faturaId) {
@@ -478,9 +545,9 @@ async function verificarPagamento(codigoCadastro, enviadoEm, faturaId = null) {
     };
   }
 
-  const temAberta = faturas.some(f => f.Status === 1);
-  if (!temAberta && faturas.some(f => f.Status === 2)) {
-    const ultimaPaga = faturas.find(f => f.Status === 2);
+  const temAberta = faturas.some(f => Number(f.Status) === 1);
+  if (!temAberta && faturas.some(f => Number(f.Status) === 2)) {
+    const ultimaPaga = faturas.find(Number(f.Status) === 2);
     const dataEfetivacao = ultimaPaga ? await obterDataEfetivacaoTransacao(ultimaPaga.Id).catch(() => null) : null;
     return {
       pago: true,
