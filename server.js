@@ -40,6 +40,12 @@ const apiLimiter = security.createRateLimiter({
 });
 
 app.use(security.securityHeadersMiddleware);
+
+app.get('/healthz', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(200).json({ ok: true });
+});
+
 app.use('/api/', apiLimiter);
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
@@ -1589,6 +1595,503 @@ app.post('/api/dialogs/:id/fetch-preview', requireAuth, async (req, res) => {
   }
 });
 
+const MAPA_FILTRO_LOTE = {
+  todos: 'Todos',
+  somente_leitura: 'Somente leitura',
+  bloqueado: 'Bloqueados',
+  cancelado: 'Cancelados mês',
+  cancelamento_estimado: 'Cancelamento estimado'
+};
+
+function parseScheduleRunAt(raw) {
+  const s = String(raw || '').trim();
+  if (!s) throw new Error('Informe a data e a hora do agendamento.');
+
+  let dt;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) {
+    dt = new Date(`${s}:00-03:00`);
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(s)) {
+    dt = new Date(`${s}-03:00`);
+  } else {
+    dt = new Date(s);
+  }
+
+  if (Number.isNaN(dt.getTime())) {
+    throw new Error('Data ou horário de agendamento inválido.');
+  }
+  if (dt.getTime() < Date.now() - 60 * 1000) {
+    throw new Error('Escolha uma data e hora no futuro (horário de Brasília).');
+  }
+  return dt;
+}
+
+function formatarSufixoPrev(dataInicio, dataFim) {
+  const fmtCurta = iso => {
+    const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}/${m[2]}` : iso;
+  };
+  if (dataInicio && dataFim) {
+    return dataInicio === dataFim
+      ? ` • Prev. ${fmtCurta(dataInicio)}`
+      : ` • Prev. ${fmtCurta(dataInicio)}-${fmtCurta(dataFim)}`;
+  }
+  if (dataInicio) return ` • Prev. >= ${fmtCurta(dataInicio)}`;
+  if (dataFim) return ` • Prev. <= ${fmtCurta(dataFim)}`;
+  return '';
+}
+
+function convertBrDateToIso(raw) {
+  const s = String(raw || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+}
+
+function parseUploadedSpreadsheet(file) {
+  const ext = path.extname(file.originalname).toLowerCase();
+  if (ext === '.csv') {
+    const text = file.buffer.toString('utf8');
+    return parse(text, { columns: true, skip_empty_lines: true, relax_column_count: true, bom: true });
+  }
+  if (ext === '.xlsx' || ext === '.xls') {
+    const wb = XLSX.read(file.buffer, { type: 'buffer' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    return XLSX.utils.sheet_to_json(ws, { defval: '' });
+  }
+  throw new Error('Formato não suportado. Envie .csv ou .xlsx.');
+}
+
+function sanitizeScheduleRows(rows) {
+  const keepExact = new Set([
+    'Idcadastro', 'Link', 'link',
+    'celular_dono', 'telefone', 'Telefone',
+    'nome_dono', 'Nome', 'Nome Fantasia',
+    'Status', 'status', 'valortotalfatura', 'valor'
+  ]);
+
+  return (rows || []).map(row => {
+    const out = {};
+    for (const [k, v] of Object.entries(row || {})) {
+      const normKey = k
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .trim().toLowerCase().replace(/\s+/g, ' ');
+      if (keepExact.has(k) || normKey === 'previsao de cancelamento' || normKey === 'previsao_de_cancelamento') {
+        out[k] = v;
+      }
+    }
+    return out;
+  });
+}
+
+function waitForSheetReady(sheetId, timeoutMs = 30 * 60 * 1000) {
+  return new Promise(resolve => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      const snap = queue.getSnapshot();
+      const sheet = (snap.sheets || []).find(s => s.id === sheetId);
+      if (!sheet) {
+        clearInterval(timer);
+        return resolve({ ok: false, reason: 'Planilha removida da fila durante a preparação.' });
+      }
+      if (sheet.status === 'cancelada') {
+        clearInterval(timer);
+        return resolve({ ok: false, reason: 'Preparação cancelada pelo operador.' });
+      }
+      if (sheet.status === 'aguardando_aprovacao') {
+        clearInterval(timer);
+        return resolve({ ok: true, sheet });
+      }
+      if (Date.now() - started > timeoutMs) {
+        clearInterval(timer);
+        return resolve({ ok: false, reason: 'Tempo limite excedido aguardando preparação do lote.' });
+      }
+    }, 1000);
+  });
+}
+
+function emitScheduleUpdate(id = null) {
+  queue.broadcast('schedule_updated', { id, ts: Date.now() });
+}
+
+async function executeScheduledDispatch(job) {
+  emitScheduleUpdate(job.id);
+  try {
+    await nextfit.ensureFreshSession();
+    if (!nextfit.getAuthStatus().connected) {
+      throw new Error('Sessão Next Fit ADM desconectada no horário agendado. Reconecte e reagende.');
+    }
+
+    let rows = [];
+    if (job.origem === 'powerbi') {
+      if (!powerbi.getAuthStatus().authenticated) {
+        throw new Error('Power BI desconectado no horário agendado. Reconecte e reagende.');
+      }
+      const rawRows = await powerbi.buscarClientesBI({ filtroStatus: job.filtro || 'todos' });
+      rows = aplicarFiltrosPlanilha(rawRows, {
+        filtro: job.filtro || 'todos',
+        dataCancelamentoInicio: job.data_prev_inicio || '',
+        dataCancelamentoFim: job.data_prev_fim || ''
+      });
+      if (!rows.length) {
+        await db.finishScheduledDispatch(job.id, {
+          status: 'concluido',
+          totalProntos: 0,
+          erro: '0 clientes elegíveis no Power BI no horário agendado.',
+          clearRows: true
+        });
+        await db.recordAuditLog({
+          operador: job.criado_por || 'agendador',
+          ip: 'scheduler',
+          acao: 'AGENDAMENTO_SEM_CONTATOS',
+          detalhes: `Agendamento #${job.id} (${job.nome}) retornou 0 clientes do Power BI.`
+        });
+        emitScheduleUpdate(job.id);
+        return;
+      }
+    } else {
+      rows = Array.isArray(job.rows_json) ? job.rows_json : [];
+      if (!rows.length) {
+        throw new Error('Lista agendada está vazia.');
+      }
+    }
+
+    const mesRef = job.mes_referencia && /^\d{4}-\d{2}$/.test(job.mes_referencia)
+      ? job.mes_referencia
+      : new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
+
+    const enq = await queue.enqueueSheet(job.nome, rows, {
+      mesReferencia: mesRef,
+      origem: job.origem === 'powerbi' ? 'powerbi' : 'planilha',
+      agenteId: job.agente_id || AGENTES[0].id,
+      tag: job.tag || '',
+      filtro: job.filtro || 'todos',
+      dialogId: job.dialog_id,
+      lote: Number(job.lote || 0),
+      dataCancelamentoInicio: job.data_prev_inicio || null,
+      dataCancelamentoFim: job.data_prev_fim || null,
+      totalFiltrado: rows.length,
+      operador: job.criado_por || nextfit.getAuthStatus().userEmail || 'agendador'
+    });
+
+    const waitRes = await waitForSheetReady(enq.sheetId);
+    if (!waitRes.ok) {
+      throw new Error(waitRes.reason);
+    }
+
+    const readyCount = Number(waitRes.sheet.readyCount || 0);
+    if (readyCount === 0) {
+      queue.discardSheet(enq.sheetId);
+      await db.finishScheduledDispatch(job.id, {
+        status: 'concluido',
+        sheetId: enq.sheetId,
+        totalProntos: 0,
+        erro: 'Nenhum contato pronto após checar fatura aberta, duplicidade e opt-out.',
+        clearRows: true
+      });
+    } else {
+      await queue.approveSheet(enq.sheetId);
+      await db.finishScheduledDispatch(job.id, {
+        status: 'concluido',
+        sheetId: enq.sheetId,
+        totalProntos: readyCount,
+        erro: null,
+        clearRows: true
+      });
+    }
+
+    await db.recordAuditLog({
+      operador: job.criado_por || 'agendador',
+      ip: 'scheduler',
+      acao: 'AGENDAMENTO_EXECUTADO',
+      detalhes: `Agendamento #${job.id} (${job.nome}) aprovado com ${readyCount} pronto(s).`
+    });
+  } catch (err) {
+    console.error(`[SCHEDULER] Erro no agendamento #${job.id}:`, err.message);
+    await db.finishScheduledDispatch(job.id, {
+      status: 'erro',
+      erro: err.message,
+      clearRows: false
+    });
+    await db.recordAuditLog({
+      operador: job.criado_por || 'agendador',
+      ip: 'scheduler',
+      acao: 'AGENDAMENTO_ERRO',
+      detalhes: `Agendamento #${job.id}: ${err.message}`
+    });
+  } finally {
+    emitScheduleUpdate(job.id);
+  }
+}
+
+let schedulerTickRunning = false;
+async function runSchedulerTick() {
+  if (schedulerTickRunning) return;
+  schedulerTickRunning = true;
+  try {
+    const dueJobs = await db.claimDueScheduledDispatches(5);
+    for (const job of dueJobs) {
+      await executeScheduledDispatch(job);
+    }
+  } catch (err) {
+    console.warn('[SCHEDULER] Falha no ciclo de verificação:', err.message);
+  } finally {
+    schedulerTickRunning = false;
+  }
+}
+
+app.get('/api/schedules', requireAuth, async (req, res) => {
+  try {
+    const schedules = await db.listScheduledDispatches(40);
+    res.json({ ok: true, schedules });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/schedules', requireAuth, async (req, res) => {
+  try {
+    const runAt = parseScheduleRunAt(req.body?.runAt);
+    const filtro = String(req.body?.filtro || 'todos').trim() || 'todos';
+    const rawDialogId = String(req.body?.dialogId || '').trim();
+    if (!rawDialogId) {
+      return res.status(400).json({ error: 'Selecione o template/diálogo que deseja agendar.' });
+    }
+    const dlg = chatguru.selecionarDialogo(rawDialogId);
+
+    const dataInicio = String(req.body?.dataCancelamentoInicio || '').trim() || null;
+    const dataFim = String(req.body?.dataCancelamentoFim || '').trim() || null;
+    const mesRef = /^\d{4}-\d{2}$/.test(String(req.body?.mesReferencia || '').trim())
+      ? String(req.body.mesReferencia).trim()
+      : null;
+
+    const dataLabel = runAt.toLocaleString('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const customName = String(req.body?.nomeLote || '').trim();
+    const nome = customName || `Agend. BI • ${MAPA_FILTRO_LOTE[filtro] || filtro}${formatarSufixoPrev(dataInicio, dataFim)} (${dataLabel})`;
+
+    const schedule = await db.createScheduledDispatch({
+      nome,
+      origem: 'powerbi',
+      filtro,
+      dialogId: dlg.id,
+      dialogLabel: dlg.label,
+      agenteId: req.body?.agenteId || AGENTES[0].id,
+      tag: req.body?.tag || '',
+      lote: req.body?.lote || 0,
+      dataPrevInicio: dataInicio,
+      dataPrevFim: dataFim,
+      mesReferencia: mesRef,
+      rows: [],
+      totalPrevisto: 0,
+      runAt,
+      criadoPor: req.operator.email
+    });
+
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'AGENDAMENTO_CRIADO',
+      detalhes: `#${schedule.id} ${schedule.nome} • ${dlg.label} • ${dataLabel}`
+    });
+
+    emitScheduleUpdate(schedule.id);
+    res.json({ ok: true, schedule });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/schedules/upload', requireAuth, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'Selecione uma planilha CSV ou XLSX.' });
+    const runAt = parseScheduleRunAt(req.body?.runAt);
+    const rawDialogId = String(req.body?.dialogId || '').trim();
+    if (!rawDialogId) {
+      return res.status(400).json({ error: 'Selecione o template/diálogo que deseja agendar.' });
+    }
+    const dlg = chatguru.selecionarDialogo(rawDialogId);
+
+    const rawRows = parseUploadedSpreadsheet(req.file);
+    if (!rawRows.length) return res.status(400).json({ error: 'A planilha está vazia.' });
+
+    const filteredRows = aplicarFiltrosPlanilha(rawRows, req.body);
+    if (!filteredRows.length) {
+      return res.status(400).json({ error: 'Nenhum cliente da planilha atende aos filtros selecionados.' });
+    }
+
+    const cleanRows = sanitizeScheduleRows(filteredRows);
+    const filtro = String(req.body?.filtro || 'todos').trim() || 'todos';
+    const dataInicio = String(req.body?.dataCancelamentoInicio || '').trim() || null;
+    const dataFim = String(req.body?.dataCancelamentoFim || '').trim() || null;
+    const mesRef = /^\d{4}-\d{2}$/.test(String(req.body?.mesReferencia || '').trim())
+      ? String(req.body.mesReferencia).trim()
+      : null;
+    const customName = String(req.body?.nomeLote || '').trim();
+    const nome = customName || req.file.originalname;
+
+    const schedule = await db.createScheduledDispatch({
+      nome,
+      origem: 'planilha',
+      filtro,
+      dialogId: dlg.id,
+      dialogLabel: dlg.label,
+      agenteId: req.body?.agenteId || AGENTES[0].id,
+      tag: req.body?.tag || '',
+      lote: req.body?.lote || 0,
+      dataPrevInicio: dataInicio,
+      dataPrevFim: dataFim,
+      mesReferencia: mesRef,
+      rows: cleanRows,
+      totalPrevisto: cleanRows.length,
+      runAt,
+      criadoPor: req.operator.email
+    });
+
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'AGENDAMENTO_PLANILHA_CRIADO',
+      detalhes: `#${schedule.id} ${nome} • ${cleanRows.length} linha(s) • ${dlg.label}`
+    });
+
+    emitScheduleUpdate(schedule.id);
+    res.json({ ok: true, schedule });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/schedules/from-sheet/:sheetId', requireAuth, async (req, res) => {
+  try {
+    const runAt = parseScheduleRunAt(req.body?.runAt);
+    const snap = queue.getSnapshot();
+    const sheet = (snap.sheets || []).find(s => s.id === req.params.sheetId);
+    if (!sheet) return res.status(404).json({ error: 'Lote não encontrado na fila atual.' });
+    if (sheet.status !== 'aguardando_aprovacao') {
+      return res.status(400).json({ error: 'Aguarde o término da preparação antes de agendar este lote.' });
+    }
+
+    const readyItems = (snap.items || []).filter(i => i.sheetId === sheet.id && i.status === 'na_fila');
+    if (!readyItems.length) {
+      return res.status(400).json({ error: 'Nenhum contato pronto para agendar neste lote.' });
+    }
+
+    const firstOpt = readyItems[0].options || {};
+    const rows = readyItems.map(it => ({
+      Idcadastro: it.idCadastro,
+      nome_dono: it.nome,
+      celular_dono: it.telefone || it.telefoneRaw,
+      Status: it.statusPlanilha || '',
+      'Nome Fantasia': it.nomeFantasia || '',
+      valortotalfatura: it.valor || '0,00',
+      'Previsao de Cancelamento': convertBrDateToIso(it.dataMulta)
+    }));
+
+    const customName = String(req.body?.nomeLote || '').trim();
+    const schedule = await db.createScheduledDispatch({
+      nome: customName || sheet.fileName,
+      origem: 'planilha_revisada',
+      filtro: firstOpt.filtro || sheet.filtro || 'todos',
+      dialogId: sheet.dialogId,
+      dialogLabel: sheet.dialogLabel,
+      agenteId: firstOpt.agenteId || AGENTES[0].id,
+      tag: firstOpt.tag || '',
+      lote: 0,
+      dataPrevInicio: firstOpt.dataCancelamentoInicio || null,
+      dataPrevFim: firstOpt.dataCancelamentoFim || null,
+      mesReferencia: firstOpt.mesReferencia || null,
+      rows,
+      totalPrevisto: rows.length,
+      runAt,
+      criadoPor: req.operator.email
+    });
+
+    queue.discardSheet(sheet.id);
+
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'AGENDAMENTO_DE_REVISAO',
+      detalhes: `#${schedule.id} ${schedule.nome} • ${rows.length} contato(s) • ${sheet.dialogLabel}`
+    });
+
+    emitScheduleUpdate(schedule.id);
+    res.json({ ok: true, schedule });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.patch('/api/schedules/:id', requireAuth, async (req, res) => {
+  try {
+    const runAt = parseScheduleRunAt(req.body?.runAt);
+    const updated = await db.updateScheduledDispatchRunAt(req.params.id, runAt, req.body?.nomeLote || null);
+    if (!updated) {
+      return res.status(404).json({ error: 'Agendamento não encontrado ou não está mais pendente.' });
+    }
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'AGENDAMENTO_REAGENDADO',
+      detalhes: `#${updated.id} ${updated.nome} -> ${runAt.toISOString()}`
+    });
+    emitScheduleUpdate(updated.id);
+    res.json({ ok: true, schedule: updated });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/schedules/:id/run-now', requireAuth, async (req, res) => {
+  try {
+    const job = await db.claimScheduledDispatchById(req.params.id);
+    if (!job) {
+      return res.status(404).json({ error: 'Agendamento não encontrado ou já em execução/concluído.' });
+    }
+    res.json({ ok: true, started: true, id: job.id });
+    executeScheduledDispatch(job);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/schedules/:id/cancel', requireAuth, async (req, res) => {
+  try {
+    const cancelled = await db.cancelScheduledDispatch(req.params.id);
+    if (!cancelled) {
+      return res.status(404).json({ error: 'Agendamento não encontrado ou não pode mais ser cancelado.' });
+    }
+    await db.recordAuditLog({
+      operador: req.operator.email,
+      ip: req.operator.ip,
+      acao: 'AGENDAMENTO_CANCELADO',
+      detalhes: `#${cancelled.id} ${cancelled.nome}`
+    });
+    emitScheduleUpdate(cancelled.id);
+    res.json({ ok: true, schedule: cancelled });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/schedules/:id', requireAuth, async (req, res) => {
+  try {
+    const deleted = await db.deleteScheduledDispatch(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Agendamento não encontrado ou em execução.' });
+    }
+    emitScheduleUpdate(deleted.id);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.get('/api/events', requireAuth, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1611,5 +2114,8 @@ db.initDB().then(async () => {
   setInterval(() => db.runDataRetentionCleanup(180), 24 * 60 * 60 * 1000).unref();
   const savedDialogCfg = await db.getDialogCatalogConfig();
   chatguru.setCustomDialogsConfig(savedDialogCfg);
+  await db.recoverStuckScheduledDispatches();
+  setInterval(runSchedulerTick, 30 * 1000).unref();
+  setTimeout(runSchedulerTick, 10 * 1000).unref();
   app.listen(PORT, () => console.log(`Servidor Next Fit Disparador rodando na porta ${PORT}`));
 });
