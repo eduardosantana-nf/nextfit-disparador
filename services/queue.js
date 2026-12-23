@@ -189,6 +189,7 @@ async function enqueueSheet(fileName, rows, options) {
       valorMulta: null,
       dataMulta: extrairDataMulta(row),
       dataPrevisaoISO: extrairDataPrevisaoISO(row),
+      dataVencimento: null,
       diasAposVencimento: null,
       linkPagamento: null,
       status: 'preparando',
@@ -327,6 +328,7 @@ async function prepareSheet(sheet) {
       ]);
       item.linkPagamento = fatura.link;
       item.faturaId = fatura.faturaId ? String(fatura.faturaId) : null;
+      item.dataVencimento = fatura.dataVencimento || '';
       item.diasAposVencimento = fatura.diasAposVencimento || '';
       item.valorMulta = valorMulta;
       if (fatura.valorApi !== undefined && fatura.valorApi !== null) {
@@ -430,6 +432,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       const fatura = await nextfit.obterLinkPagamento(item.idCadastro);
       item.linkPagamento = fatura.link;
       item.faturaId = fatura.faturaId ? String(fatura.faturaId) : null;
+      item.dataVencimento = fatura.dataVencimento || '';
       item.diasAposVencimento = fatura.diasAposVencimento || '';
       if (fatura.valorApi !== undefined && fatura.valorApi !== null) {
         item.valor = formatarValor(fatura.valorApi);
@@ -476,6 +479,7 @@ async function dispatchItem(item, forceBypassDuplicate = false) {
       valorMulta: item.valorMulta,
       linkPagamento: item.linkPagamento,
       dataMulta: item.dataMulta,
+      dataVencimento: item.dataVencimento,
       diasAposVencimento: item.diasAposVencimento,
       dialogId: item.dialogId || item.options.dialogId || item.options.modoDialogo,
       userId: item.options.agenteId,

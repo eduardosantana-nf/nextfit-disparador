@@ -280,7 +280,7 @@ async function garantirContatoNoGuru(numero, nome, userId) {
   throw new Error(`chat_add falhou (HTTP ${res.status}): ${desc.slice(0, 200)}`);
 }
 
-async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, diasAposVencimento, dialogId, modoDialogo, userId }) {
+async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta, linkPagamento, dataMulta, dataVencimento, diasAposVencimento, dialogId, modoDialogo, userId }) {
   const contato = await garantirContatoNoGuru(numero, nome, userId);
   let chatId = contato.chatId;
 
@@ -291,6 +291,7 @@ async function executarFluxoNoNumero({ numero, nome, valorFormatado, valorMulta,
     field__valor_multa_retencao:
       valorMulta !== undefined && valorMulta !== null && valorMulta !== '' ? valorMulta : '0,00',
     field__data_cancelamento_automatico: dataMulta || '',
+    field__Data_da_Multa: dataVencimento || '',
     field__dias_apos_vencimento: diasAposVencimento || ''
   };
 
