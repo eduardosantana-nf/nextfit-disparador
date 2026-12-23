@@ -200,6 +200,7 @@
               </div>
 
               <button type="submit" class="btn-primary" id="btnSubmitLoad">Puxar do Power BI</button>
+              <button type="button" class="btn-secondary" id="btnOpenScheduleFromForm" style="width:100%; margin-top:8px;">Agendar Lote</button>
             </form>
           </section>
 
@@ -222,6 +223,13 @@
             <div class="queued-sheets">
               <h3>Lotes Carregados (<span id="queuedCount">0</span>)</h3>
               <ul id="queuedSheetsList"></ul>
+            </div>
+            <div class="queued-sheets" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <h3 style="margin:0;">Agendados (<span id="scheduledCount">0</span>)</h3>
+                <button type="button" id="btnRefreshSchedules" class="btn-ghost" style="padding:2px 6px; font-size:11px;">Atualizar</button>
+              </div>
+              <ul id="scheduledList"></ul>
             </div>
           </section>
         </aside>
@@ -259,6 +267,7 @@
 
               <div class="review-actions">
                 <button type="button" id="btnReviewDiscard" class="btn-danger">Descartar Lista</button>
+                <button type="button" id="btnReviewSchedule" class="btn-secondary">Agendar</button>
                 <button type="button" id="btnReviewConfirm" class="btn-approve">Confirmar e Disparar</button>
               </div>
             </div>
@@ -994,9 +1003,51 @@
     </div>
   </div>
 
+  <!-- Modal 6: Agendar / Reagendar Lote de Disparos -->
+  <div id="scheduleModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:440px;">
+      <div class="modal-header">
+        <h3 id="scheduleModalTitle" style="font-size:15px;">Agendar Lote de Disparos</h3>
+        <button type="button" id="btnCloseScheduleModal" class="close-modal">&times;</button>
+      </div>
+      <p id="scheduleModalDesc" class="modal-desc"></p>
+
+      <form id="scheduleForm">
+        <div class="field">
+          <label for="scheduleNameInput">Nome do lote (opcional)</label>
+          <input type="text" id="scheduleNameInput" placeholder="Ex: Cobrança Bloqueados 09h" />
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="scheduleDateInput">Data (Brasília)</label>
+            <input type="date" id="scheduleDateInput" required class="mono" />
+          </div>
+          <div class="field">
+            <label for="scheduleTimeInput">Horário (Brasília)</label>
+            <input type="time" id="scheduleTimeInput" required class="mono" />
+          </div>
+        </div>
+
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px;">
+          <button type="button" class="btn-sm btn-retry sched-preset-btn" data-preset="plus1h">Hoje +1h</button>
+          <button type="button" class="btn-sm btn-retry sched-preset-btn" data-preset="tomorrow09">Amanhã 09:00</button>
+          <button type="button" class="btn-sm btn-retry sched-preset-btn" data-preset="tomorrow14">Amanhã 14:00</button>
+        </div>
+
+        <div id="scheduleError" class="error-msg hidden"></div>
+
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" id="btnCancelSchedule" class="btn-secondary">Cancelar</button>
+          <button type="submit" class="btn-primary" id="btnSubmitSchedule" style="width:auto; padding:8px 18px;">Confirmar Agendamento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Container de Notificações Toast -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

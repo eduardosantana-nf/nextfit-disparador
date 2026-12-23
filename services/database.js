@@ -411,6 +411,32 @@ async function initDB() {
         updated_by VARCHAR(120),
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS scheduled_dispatches (
+        id SERIAL PRIMARY KEY,
+        nome TEXT NOT NULL,
+        origem VARCHAR(30) NOT NULL DEFAULT 'powerbi',
+        filtro VARCHAR(40) DEFAULT 'todos',
+        dialog_id VARCHAR(60) NOT NULL,
+        dialog_label TEXT,
+        agente_id VARCHAR(80),
+        tag VARCHAR(100),
+        lote INT DEFAULT 0,
+        data_prev_inicio VARCHAR(10),
+        data_prev_fim VARCHAR(10),
+        mes_referencia VARCHAR(7),
+        rows_json JSONB DEFAULT '[]'::jsonb,
+        total_previsto INT DEFAULT 0,
+        total_prontos INT,
+        sheet_id VARCHAR(40),
+        run_at TIMESTAMPTZ NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'agendado',
+        erro TEXT,
+        criado_por VARCHAR(120),
+        criado_em TIMESTAMPTZ DEFAULT NOW(),
+        started_at TIMESTAMPTZ,
+        finished_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_scheduled_status_run_at ON scheduled_dispatches (status, run_at);
     `);
     console.log('[DB] Conectado ao PostgreSQL (schema atualizado).');
   } else {
@@ -1829,6 +1855,326 @@ async function getSentLogsForChatAudit({ batchId = null, month = null, date = nu
   return res.rows;
 }
 
+const SCHEDULES_FILE = path.join(DATA_DIR, 'schedules.json');
+
+function readLocalSchedules() {
+  try { return JSON.parse(fs.readFileSync(SCHEDULES_FILE, 'utf8')); } catch { return []; }
+}
+
+function writeLocalSchedules(list) {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(SCHEDULES_FILE, JSON.stringify(list, null, 2), 'utf8');
+}
+
+async function createScheduledDispatch(entry) {
+  const rows = Array.isArray(entry.rows) ? entry.rows : [];
+  const totalPrevisto = Number.isFinite(Number(entry.totalPrevisto))
+    ? Number(entry.totalPrevisto)
+    : rows.length;
+
+  if (pool) {
+    const res = await pool.query(
+      `INSERT INTO scheduled_dispatches (
+         nome, origem, filtro, dialog_id, dialog_label, agente_id, tag, lote,
+         data_prev_inicio, data_prev_fim, mes_referencia, rows_json, total_previsto,
+         run_at, status, criado_por, criado_em
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, 'agendado', $15, NOW())
+       RETURNING id, nome, origem, filtro, dialog_id, dialog_label, agente_id, tag, lote,
+                 data_prev_inicio, data_prev_fim, mes_referencia, total_previsto,
+                 total_prontos, sheet_id, run_at, status, erro, criado_por, criado_em`,
+      [
+        entry.nome,
+        entry.origem || 'powerbi',
+        entry.filtro || 'todos',
+        entry.dialogId,
+        entry.dialogLabel || entry.dialogId,
+        entry.agenteId || null,
+        entry.tag || '',
+        parseInt(entry.lote || 0, 10) || 0,
+        entry.dataPrevInicio || null,
+        entry.dataPrevFim || null,
+        entry.mesReferencia || null,
+        JSON.stringify(rows),
+        totalPrevisto,
+        entry.runAt,
+        entry.criadoPor || null
+      ]
+    );
+    return res.rows[0];
+  }
+
+  const list = readLocalSchedules();
+  const item = {
+    id: Date.now(),
+    nome: entry.nome,
+    origem: entry.origem || 'powerbi',
+    filtro: entry.filtro || 'todos',
+    dialog_id: entry.dialogId,
+    dialog_label: entry.dialogLabel || entry.dialogId,
+    agente_id: entry.agenteId || null,
+    tag: entry.tag || '',
+    lote: parseInt(entry.lote || 0, 10) || 0,
+    data_prev_inicio: entry.dataPrevInicio || null,
+    data_prev_fim: entry.dataPrevFim || null,
+    mes_referencia: entry.mesReferencia || null,
+    rows_json: rows,
+    total_previsto: totalPrevisto,
+    total_prontos: null,
+    sheet_id: null,
+    run_at: new Date(entry.runAt).toISOString(),
+    status: 'agendado',
+    erro: null,
+    criado_por: entry.criadoPor || null,
+    criado_em: new Date().toISOString(),
+    started_at: null,
+    finished_at: null
+  };
+  list.push(item);
+  writeLocalSchedules(list);
+  const { rows_json, ...pub } = item;
+  return pub;
+}
+
+async function listScheduledDispatches(limit = 40) {
+  if (pool) {
+    const res = await pool.query(
+      `SELECT id, nome, origem, filtro, dialog_id, dialog_label, agente_id, tag, lote,
+              data_prev_inicio, data_prev_fim, mes_referencia, total_previsto,
+              total_prontos, sheet_id, run_at, status, erro, criado_por, criado_em,
+              started_at, finished_at
+       FROM scheduled_dispatches
+       ORDER BY
+         CASE status WHEN 'executando' THEN 0 WHEN 'agendado' THEN 1 ELSE 2 END,
+         CASE WHEN status IN ('agendado', 'executando') THEN run_at END ASC,
+         COALESCE(finished_at, run_at) DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return res.rows;
+  }
+
+  const order = { executando: 0, agendado: 1 };
+  return readLocalSchedules()
+    .map(({ rows_json, ...pub }) => pub)
+    .sort((a, b) => {
+      const oa = order[a.status] ?? 2;
+      const ob = order[b.status] ?? 2;
+      if (oa !== ob) return oa - ob;
+      if (oa < 2) return new Date(a.run_at) - new Date(b.run_at);
+      return new Date(b.finished_at || b.run_at) - new Date(a.finished_at || a.run_at);
+    })
+    .slice(0, limit);
+}
+
+async function getScheduledDispatchById(id) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+  if (pool) {
+    const res = await pool.query(`SELECT * FROM scheduled_dispatches WHERE id = $1`, [numId]);
+    return res.rows[0] || null;
+  }
+  return readLocalSchedules().find(s => Number(s.id) === numId) || null;
+}
+
+async function claimDueScheduledDispatches(limit = 5) {
+  if (pool) {
+    const res = await pool.query(
+      `WITH due AS (
+         SELECT id
+         FROM scheduled_dispatches
+         WHERE status = 'agendado' AND run_at <= NOW()
+         ORDER BY run_at ASC
+         LIMIT $1
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE scheduled_dispatches s
+       SET status = 'executando',
+           started_at = NOW(),
+           erro = NULL
+       FROM due
+       WHERE s.id = due.id
+       RETURNING s.*`,
+      [limit]
+    );
+    return res.rows;
+  }
+
+  const now = Date.now();
+  const list = readLocalSchedules();
+  const claimed = [];
+  for (const s of list.sort((a, b) => new Date(a.run_at) - new Date(b.run_at))) {
+    if (claimed.length >= limit) break;
+    if (s.status === 'agendado' && new Date(s.run_at).getTime() <= now) {
+      s.status = 'executando';
+      s.started_at = new Date().toISOString();
+      s.erro = null;
+      claimed.push({ ...s });
+    }
+  }
+  if (claimed.length) writeLocalSchedules(list);
+  return claimed;
+}
+
+async function claimScheduledDispatchById(id) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+  if (pool) {
+    const res = await pool.query(
+      `UPDATE scheduled_dispatches
+       SET status = 'executando', started_at = NOW(), erro = NULL
+       WHERE id = $1 AND status = 'agendado'
+       RETURNING *`,
+      [numId]
+    );
+    return res.rows[0] || null;
+  }
+
+  const list = readLocalSchedules();
+  const item = list.find(s => Number(s.id) === numId && s.status === 'agendado');
+  if (!item) return null;
+  item.status = 'executando';
+  item.started_at = new Date().toISOString();
+  item.erro = null;
+  writeLocalSchedules(list);
+  return { ...item };
+}
+
+async function updateScheduledDispatchRunAt(id, runAt, nome = null) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+  if (pool) {
+    const res = await pool.query(
+      `UPDATE scheduled_dispatches
+       SET run_at = $1,
+           nome = COALESCE(NULLIF($2, ''), nome)
+       WHERE id = $3 AND status = 'agendado'
+       RETURNING id, nome, origem, filtro, dialog_id, dialog_label, total_previsto, run_at, status`,
+      [runAt, nome ? String(nome).trim() : null, numId]
+    );
+    return res.rows[0] || null;
+  }
+
+  const list = readLocalSchedules();
+  const item = list.find(s => Number(s.id) === numId && s.status === 'agendado');
+  if (!item) return null;
+  item.run_at = new Date(runAt).toISOString();
+  if (nome && String(nome).trim()) item.nome = String(nome).trim();
+  writeLocalSchedules(list);
+  const { rows_json, ...pub } = item;
+  return pub;
+}
+
+async function finishScheduledDispatch(id, { status, sheetId = null, totalProntos = null, erro = null, clearRows = true }) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+  if (pool) {
+    const res = await pool.query(
+      `UPDATE scheduled_dispatches
+       SET status = $1,
+           sheet_id = COALESCE($2, sheet_id),
+           total_prontos = COALESCE($3, total_prontos),
+           erro = $4,
+           finished_at = NOW(),
+           rows_json = CASE WHEN $5::boolean THEN '[]'::jsonb ELSE rows_json END
+       WHERE id = $6
+       RETURNING id, nome, status, sheet_id, total_prontos, erro, finished_at`,
+      [status, sheetId, totalProntos, erro ? String(erro).slice(0, 500) : null, Boolean(clearRows), numId]
+    );
+    return res.rows[0] || null;
+  }
+
+  const list = readLocalSchedules();
+  const item = list.find(s => Number(s.id) === numId);
+  if (!item) return null;
+  item.status = status;
+  if (sheetId !== null) item.sheet_id = sheetId;
+  if (totalProntos !== null) item.total_prontos = totalProntos;
+  item.erro = erro ? String(erro).slice(0, 500) : null;
+  item.finished_at = new Date().toISOString();
+  if (clearRows) item.rows_json = [];
+  writeLocalSchedules(list);
+  const { rows_json, ...pub } = item;
+  return pub;
+}
+
+async function cancelScheduledDispatch(id) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+  if (pool) {
+    const res = await pool.query(
+      `UPDATE scheduled_dispatches
+       SET status = 'cancelado',
+           finished_at = NOW(),
+           rows_json = '[]'::jsonb
+       WHERE id = $1 AND status = 'agendado'
+       RETURNING id, nome, status`,
+      [numId]
+    );
+    return res.rows[0] || null;
+  }
+
+  const list = readLocalSchedules();
+  const item = list.find(s => Number(s.id) === numId && s.status === 'agendado');
+  if (!item) return null;
+  item.status = 'cancelado';
+  item.finished_at = new Date().toISOString();
+  item.rows_json = [];
+  writeLocalSchedules(list);
+  const { rows_json, ...pub } = item;
+  return pub;
+}
+
+async function deleteScheduledDispatch(id) {
+  const numId = Number(id);
+  if (!Number.isInteger(numId) || numId <= 0) return null;
+  if (pool) {
+    const res = await pool.query(
+      `DELETE FROM scheduled_dispatches
+       WHERE id = $1 AND status <> 'executando'
+       RETURNING id, nome, status`,
+      [numId]
+    );
+    return res.rows[0] || null;
+  }
+
+  const list = readLocalSchedules();
+  const idx = list.findIndex(s => Number(s.id) === numId && s.status !== 'executando');
+  if (idx === -1) return null;
+  const [removed] = list.splice(idx, 1);
+  writeLocalSchedules(list);
+  return { id: removed.id, nome: removed.nome, status: removed.status };
+}
+
+async function recoverStuckScheduledDispatches() {
+  if (pool) {
+    const res = await pool.query(
+      `UPDATE scheduled_dispatches
+       SET status = 'erro',
+           erro = 'Servidor reiniciado durante a preparação do lote — verifique e reagende se necessário.',
+           finished_at = NOW()
+       WHERE status = 'executando'`
+    );
+    if (res.rowCount > 0) {
+      console.warn(`[SCHEDULER] ${res.rowCount} agendamento(s) interrompido(s) pelo reinício marcado(s) como erro.`);
+    }
+    return res.rowCount || 0;
+  }
+
+  const list = readLocalSchedules();
+  let count = 0;
+  for (const s of list) {
+    if (s.status === 'executando') {
+      s.status = 'erro';
+      s.erro = 'Servidor reiniciado durante a preparação do lote — verifique e reagende se necessário.';
+      s.finished_at = new Date().toISOString();
+      count++;
+    }
+  }
+  if (count) writeLocalSchedules(list);
+  return count;
+}
+
 module.exports = {
   initDB,
   findLastSentByPhone,
@@ -1879,5 +2225,15 @@ module.exports = {
   getDialogCatalogConfig,
   saveDialogCatalogConfig,
   getEffectiveMarketingDialogIds,
-  getRecentSentChatsForDialog
+  getRecentSentChatsForDialog,
+  createScheduledDispatch,
+  listScheduledDispatches,
+  getScheduledDispatchById,
+  claimDueScheduledDispatches,
+  claimScheduledDispatchById,
+  updateScheduledDispatchRunAt,
+  finishScheduledDispatch,
+  cancelScheduledDispatch,
+  deleteScheduledDispatch,
+  recoverStuckScheduledDispatches
 };

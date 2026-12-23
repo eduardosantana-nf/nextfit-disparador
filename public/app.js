@@ -1041,6 +1041,9 @@ function connectSSE() {
     snapshot = JSON.parse(e.data);
     render();
   });
+  evt.addEventListener('schedule_updated', () => {
+    loadScheduledDispatches();
+  });
   evt.addEventListener('sync_progress', e => {
     const p = JSON.parse(e.data);
     if (p.running) {
@@ -1093,6 +1096,7 @@ function updateAuthUI(auth) {
     refreshPbiStatus();
     refreshCgWebStatus();
     loadHistoryAndDashboard();
+    loadScheduledDispatches();
 
     // Se já houver verificação rodando no servidor ao abrir/recarregar a página, retoma a barra
     fetch('/api/dashboard/sync-status')
@@ -1548,6 +1552,19 @@ function renderReviewPanel() {
 
   btnConfirm.onclick = () => approveSheet(pendingSheet.id);
   $('btnReviewDiscard').onclick = () => discardSheet(pendingSheet.id);
+
+  const btnReviewSched = $('btnReviewSchedule');
+  if (btnReviewSched) {
+    btnReviewSched.disabled = pendingSheet.status === 'preparando' || prontos.length === 0;
+    btnReviewSched.onclick = () => {
+      openScheduleModal({
+        mode: 'sheet',
+        sheetId: pendingSheet.id,
+        defaultName: pendingSheet.fileName,
+        description: `Agenda os ${prontos.length} contatos prontos de "${pendingSheet.fileName}" (${pendingSheet.dialogLabel}) e libera a fila atual. Na hora marcada, fatura e opt-out serão revalidados.`
+      });
+    };
+  }
 
   const candidateList = prontos.length ? prontos : sheetItems;
   if (!candidateList.length) return;
@@ -3071,6 +3088,324 @@ $('btnClear').addEventListener('click', () => {
 });
 
 /* ============================================================================
+   AGENDAMENTO DE LOTES DE DISPAROS
+   ============================================================================ */
+
+let scheduledBatches = [];
+let scheduleModalContext = null;
+
+function getSPDateTimeInput(dateObj) {
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(dateObj);
+  const parts = getTimeParts(dateObj.toISOString(), 'America/Sao_Paulo');
+  return { date, time: `${parts.hour}:${parts.minute}` };
+}
+
+function applySchedulePreset(preset) {
+  const now = new Date();
+  if (preset === 'plus1h') {
+    const dt = new Date(now.getTime() + 60 * 60 * 1000);
+    const { date, time } = getSPDateTimeInput(dt);
+    $('scheduleDateInput').value = date;
+    $('scheduleTimeInput').value = time;
+    return;
+  }
+
+  const todaySP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(now);
+  const tomorrowRef = new Date(`${todaySP}T12:00:00-03:00`);
+  tomorrowRef.setTime(tomorrowRef.getTime() + 24 * 60 * 60 * 1000);
+  const tomorrowSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(tomorrowRef);
+
+  $('scheduleDateInput').value = tomorrowSP;
+  $('scheduleTimeInput').value = preset === 'tomorrow14' ? '14:00' : '09:00';
+}
+
+function openScheduleModal(ctx) {
+  scheduleModalContext = ctx;
+  $('scheduleError').classList.add('hidden');
+  $('scheduleModalTitle').textContent = ctx.mode === 'reschedule' ? 'Reagendar Lote' : 'Agendar Lote de Disparos';
+  $('scheduleModalDesc').textContent = ctx.description || '';
+  $('scheduleNameInput').value = ctx.defaultName || '';
+  $('btnSubmitSchedule').textContent = ctx.mode === 'reschedule' ? 'Salvar Novo Horário' : 'Confirmar Agendamento';
+
+  if (ctx.initialRunAt) {
+    const { date, time } = getSPDateTimeInput(new Date(ctx.initialRunAt));
+    $('scheduleDateInput').value = date;
+    $('scheduleTimeInput').value = time;
+  } else {
+    const brNowHour = Number(getTimeParts(new Date().toISOString(), 'America/Sao_Paulo').hour);
+    applySchedulePreset(brNowHour >= 18 ? 'tomorrow09' : 'plus1h');
+  }
+
+  $('scheduleModal').classList.remove('hidden');
+}
+
+function renderScheduledDispatches() {
+  const listEl = $('scheduledList');
+  const countEl = $('scheduledCount');
+  if (!listEl || !countEl) return;
+
+  const pendentes = scheduledBatches.filter(s => s.status === 'agendado' || s.status === 'executando').length;
+  countEl.textContent = pendentes;
+
+  if (!scheduledBatches.length) {
+    listEl.innerHTML = '<li class="sub" style="padding:4px 0;">Nenhum lote agendado.</li>';
+    return;
+  }
+
+  const badgeStyle = {
+    agendado: 'background:rgba(124,58,237,0.2); color:#DDD6FE;',
+    executando: 'background:rgba(245,158,11,0.2); color:#FCD34D;',
+    concluido: 'background:rgba(16,185,129,0.18); color:#34D399;',
+    erro: 'background:rgba(244,63,94,0.18); color:#FDA4AF;',
+    cancelado: 'background:rgba(255,255,255,0.08); color:#A1A1AA;'
+  };
+  const labelStatus = {
+    agendado: 'Agendado',
+    executando: 'Preparando...',
+    concluido: 'Disparado',
+    erro: 'Erro',
+    cancelado: 'Cancelado'
+  };
+
+  listEl.innerHTML = scheduledBatches.map(s => {
+    const origemTxt = s.origem === 'powerbi' ? 'Power BI (ao vivo)' : `${s.total_previsto || 0} contato(s)`;
+    const runTxt = formatarDataHoraBR(s.run_at);
+    const prontosTxt = s.status === 'concluido' && s.total_prontos !== null && s.total_prontos !== undefined
+      ? ` • ${s.total_prontos} aprovado(s)`
+      : '';
+
+    let actions = '';
+    if (s.status === 'agendado') {
+      actions = `
+        <div class="sheet-card-actions" style="flex-wrap:wrap;">
+          <button type="button" class="btn-sm btn-retry" onclick="rescheduleBatch(${s.id})">Reagendar</button>
+          <button type="button" class="btn-approve" style="padding:4px 8px; font-size:11px;" onclick="runScheduledNow(${s.id})">Executar agora</button>
+          <button type="button" class="btn-sm btn-danger" onclick="cancelScheduledBatch(${s.id})">Cancelar</button>
+        </div>`;
+    } else if (s.status !== 'executando') {
+      actions = `
+        <div class="sheet-card-actions">
+          <button type="button" class="btn-ghost" style="padding:2px 6px; font-size:11px;" onclick="deleteScheduledBatch(${s.id})">Remover</button>
+        </div>`;
+    }
+
+    return `
+      <li class="sheet-card">
+        <div class="sheet-card-top" style="gap:6px;">
+          <strong style="word-break:break-word;">${escapeHtml(s.nome)}</strong>
+          <span class="badge" style="${badgeStyle[s.status] || ''} white-space:nowrap;">${labelStatus[s.status] || escapeHtml(s.status)}</span>
+        </div>
+        <div class="sheet-card-status">
+          🕒 <strong>${escapeHtml(runTxt)}</strong> • ${escapeHtml(origemTxt)}${prontosTxt}
+          <div class="sub mono" style="font-size:10.5px; margin-top:2px;">${escapeHtml(s.dialog_label || s.dialog_id)}</div>
+          ${s.erro ? `<div class="${s.status === 'erro' ? 'error-text' : 'sub'}" style="font-size:11px; margin-top:3px;">${escapeHtml(s.erro)}</div>` : ''}
+        </div>
+        ${actions}
+      </li>`;
+  }).join('');
+}
+
+async function loadScheduledDispatches() {
+  try {
+    const res = await fetch('/api/schedules');
+    if (!res.ok) return;
+    const data = await res.json();
+    scheduledBatches = data.schedules || [];
+    renderScheduledDispatches();
+  } catch (err) {
+    console.warn('Erro ao carregar agendamentos:', err);
+  }
+}
+
+window.rescheduleBatch = id => {
+  const s = scheduledBatches.find(x => Number(x.id) === Number(id));
+  if (!s) return;
+  openScheduleModal({
+    mode: 'reschedule',
+    scheduleId: s.id,
+    defaultName: s.nome,
+    initialRunAt: s.run_at,
+    description: `Escolha a nova data e hora (horário de Brasília) para "${s.nome}".`
+  });
+};
+
+window.runScheduledNow = async id => {
+  const s = scheduledBatches.find(x => Number(x.id) === Number(id));
+  const ok = await showConfirmModal({
+    title: 'Executar Lote Agora',
+    message: `Deseja iniciar imediatamente a preparação e o disparo de "${s?.nome || `#${id}`}"?`,
+    confirmText: 'Executar Agora'
+  });
+  if (!ok) return;
+
+  try {
+    const res = await fetch(`/api/schedules/${encodeURIComponent(id)}/run-now`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao executar agendamento.');
+    showToast('Execução iniciada! Acompanhe na fila acima.', 'success', 3500);
+    loadScheduledDispatches();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+window.cancelScheduledBatch = async id => {
+  const s = scheduledBatches.find(x => Number(x.id) === Number(id));
+  const ok = await showConfirmModal({
+    title: 'Cancelar Agendamento',
+    message: `Cancelar o disparo agendado "${s?.nome || `#${id}`}"?`,
+    confirmText: 'Cancelar Agendamento',
+    danger: true
+  });
+  if (!ok) return;
+
+  try {
+    const res = await fetch(`/api/schedules/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao cancelar agendamento.');
+    showToast('Agendamento cancelado.', 'info', 2500);
+    loadScheduledDispatches();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+window.deleteScheduledBatch = async id => {
+  try {
+    const res = await fetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao remover registro.');
+    loadScheduledDispatches();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+$('btnOpenScheduleFromForm')?.addEventListener('click', () => {
+  const dialogId = $('dialogoSelect').value;
+  if (!dialogId) return showToast('Selecione o template/diálogo antes de agendar.', 'warning');
+
+  if (loadSourceMode === 'file') {
+    const file = $('fileInput').files[0];
+    if (!file) return showToast('Selecione uma planilha CSV ou XLSX antes de agendar.', 'warning');
+    openScheduleModal({
+      mode: 'form',
+      source: 'file',
+      defaultName: file.name,
+      description: `A planilha "${file.name}" será filtrada e salva no banco até o horário escolhido (Brasília). Ao executar, faturas pagas e opt-out serão revalidados.`
+    });
+  } else {
+    const dlgLabel = $('dialogoSelect').selectedOptions?.[0]?.textContent || dialogId;
+    openScheduleModal({
+      mode: 'form',
+      source: 'powerbi',
+      defaultName: '',
+      description: `No horário escolhido (Brasília), o servidor vai consultar o Power BI em tempo real com os filtros selecionados e disparar "${dlgLabel}". Certifique-se de que Power BI e ADM estejam conectados.`
+    });
+  }
+});
+
+$('btnRefreshSchedules')?.addEventListener('click', loadScheduledDispatches);
+$('btnCloseScheduleModal')?.addEventListener('click', () => $('scheduleModal').classList.add('hidden'));
+$('btnCancelSchedule')?.addEventListener('click', () => $('scheduleModal').classList.add('hidden'));
+
+document.querySelectorAll('.sched-preset-btn').forEach(btn => {
+  btn.addEventListener('click', () => applySchedulePreset(btn.dataset.preset));
+});
+
+$('scheduleForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!scheduleModalContext) return;
+
+  const dateVal = $('scheduleDateInput').value;
+  const timeVal = $('scheduleTimeInput').value;
+  if (!dateVal || !timeVal) {
+    $('scheduleError').textContent = 'Informe data e horário.';
+    $('scheduleError').classList.remove('hidden');
+    return;
+  }
+
+  const runAt = `${dateVal}T${timeVal}`;
+  const nomeLote = $('scheduleNameInput').value.trim();
+  const btn = $('btnSubmitSchedule');
+  btn.disabled = true;
+  $('scheduleError').classList.add('hidden');
+
+  try {
+    let res;
+    if (scheduleModalContext.mode === 'reschedule') {
+      res = await fetch(`/api/schedules/${encodeURIComponent(scheduleModalContext.scheduleId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runAt, nomeLote })
+      });
+    } else if (scheduleModalContext.mode === 'sheet') {
+      res = await fetch(`/api/schedules/from-sheet/${encodeURIComponent(scheduleModalContext.sheetId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runAt, nomeLote })
+      });
+    } else if (scheduleModalContext.source === 'file') {
+      const file = $('fileInput').files[0];
+      if (!file) throw new Error('Selecione novamente a planilha CSV ou XLSX.');
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('runAt', runAt);
+      fd.append('nomeLote', nomeLote);
+      fd.append('agenteId', $('agenteSelect').value);
+      fd.append('tag', $('tagInput').value);
+      fd.append('dialogId', $('dialogoSelect').value);
+      fd.append('filtro', $('filtroSelect').value);
+      fd.append('dataCancelamentoInicio', $('dataCancelamentoInicio').value || '');
+      fd.append('dataCancelamentoFim', $('dataCancelamentoFim').value || '');
+      fd.append('lote', $('loteInput').value || 0);
+      fd.append('mesReferencia', currentMonthFilter || '');
+      res = await fetch('/api/schedules/upload', { method: 'POST', body: fd });
+    } else {
+      res = await fetch('/api/schedules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          runAt,
+          nomeLote,
+          filtro: $('filtroSelect').value,
+          dataCancelamentoInicio: $('dataCancelamentoInicio').value || '',
+          dataCancelamentoFim: $('dataCancelamentoFim').value || '',
+          mesReferencia: currentMonthFilter || '',
+          agenteId: $('agenteSelect').value,
+          dialogId: $('dialogoSelect').value,
+          tag: $('tagInput').value,
+          lote: $('loteInput').value || 0
+        })
+      });
+    }
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Erro ao salvar agendamento.');
+
+    if (scheduleModalContext.mode === 'form' && scheduleModalContext.source === 'file') {
+      $('fileInput').value = '';
+      $('fileNameLabel').textContent = 'Selecionar CSV ou XLSX';
+    }
+
+    $('scheduleModal').classList.add('hidden');
+    showToast(
+      scheduleModalContext.mode === 'reschedule'
+        ? 'Agendamento atualizado!'
+        : `Lote agendado para ${formatarDataHoraBR(data.schedule.run_at)}!`,
+      'success',
+      4500
+    );
+    await loadScheduledDispatches();
+  } catch (err) {
+    $('scheduleError').textContent = err.message;
+    $('scheduleError').classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ============================================================================
    AUTENTICAÇÃO NEXT FIT, POWER BI E CHATGURU WEB
    ============================================================================ */
 
@@ -3819,7 +4154,7 @@ $('btnRunAudit').addEventListener('click', async () => {
 // Fecha modais ao pressionar ESC ou clicar fora do cartão
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    ['confirmModal', 'editTemplateModal', 'cgLoginModal', 'addAgentModal', 'lgpdModal', 'dialogsModal'].forEach(id => {
+    ['confirmModal', 'editTemplateModal', 'cgLoginModal', 'addAgentModal', 'lgpdModal', 'dialogsModal', 'scheduleModal'].forEach(id => {
       const el = $(id);
       if (el && !el.classList.contains('hidden')) {
         el.querySelector('.close-modal')?.click();
