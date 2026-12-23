@@ -2831,10 +2831,6 @@ function renderDashboard(data) {
     options: { plugins: { legend: { position: 'bottom', labels: { color: '#9CA3AF' } } } }
   });
 
-  $('topErrorsList').innerHTML = (data.topErrors && data.topErrors.length)
-    ? data.topErrors.map(e => `<li><span class="error-text">${escapeHtml(e.motivo)}</span><strong class="mono">${e.qtd}</strong></li>`).join('')
-    : '<li class="sub">Nenhum erro registrado neste período.</li>';
-
   renderPaymentHeatmapAndHourlyChart(data);
   renderDailyPaymentsChart(data);
   if (data?.costConfig) {
